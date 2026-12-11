@@ -6,7 +6,7 @@
 |---|---|---|
 | Name | SonoCode | SonoCode |
 | Subtitle | Send files with sound | 用声音传文件 |
-| Promotional text | Send files and messages from one device's speaker to another's microphone. Offline, no pairing, no account, and it sounds like music. | 一台设备的扬声器发送，另一台的麦克风接收。离线、无需配对和账号，听起来像音乐。 |
+| Promotional text | Send files and messages from one device's speaker to another's microphone. Offline, no pairing, no account, with a sound you will recognise. | 一台设备的扬声器发送，另一台的麦克风接收。离线、无需配对和账号，一听就认得出它的声音。 |
 | Keywords | file transfer,sound,audio,offline,no internet,speaker,microphone,send files,share,text | 传文件,声音,声波,离线,无网络,扬声器,麦克风,发送文件,分享,文字 |
 | Description | [description-en.txt](../description-en.txt) | [description-zh.txt](../description-zh.txt) |
 | What's New | [whats-new-en.txt](../whats-new-en.txt) | [whats-new-zh.txt](../whats-new-zh.txt) |

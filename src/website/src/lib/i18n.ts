@@ -31,14 +31,14 @@ const en = {
 	// home
 	heroTitle: 'Send files with sound.',
 	heroSub:
-		'One device plays a soft, dreamy melody; another listens with its microphone and rebuilds the file, byte for byte. No Wi-Fi, no Bluetooth, no pairing, no account.',
+		'One device plays soft, chirping beeps; another listens with its microphone and rebuilds the file, byte for byte. No Wi-Fi, no Bluetooth, no pairing, no account.',
 	heroNote: 'Works in the browser on phones and computers. Nothing is uploaded.',
 	howTitle: 'How it works',
 	how1T: 'Choose a file or type a message',
 	how1D: 'On the sending device, open Send. Text is sent as a message; any file works.',
 	how2T: 'Play it',
 	how2D:
-		'The speaker plays the data as a soft melody, with new data every second, until you stop it.',
+		'The speaker plays the data as soft beeps and chirps, with new data every second, until you stop it.',
 	how3T: 'Listen on the other device',
 	how3D:
 		'Open Receive and allow the microphone. Start any time: every second of sound carries new data, and nothing has to be heard twice.',
@@ -46,9 +46,9 @@ const en = {
 	why1T: 'Up to 1.8 KB/s through the air',
 	why1D:
 		'640 tones at once (OFDM) between 1.5 and 9 kHz, with a strong error-correcting code. A short message arrives in about two seconds.',
-	why2T: 'Sounds like music, not static',
+	why2T: 'A sound you will recognise',
 	why2D:
-		'Every tone carries data, but their loudness is shaped into music: a slow, bell-like melody over warm, dreamy chords that change every two seconds. No shrill highs, no harsh beeps.',
+		'Every tone carries data, but their loudness is shaped into soft, pure beeps that hop over a pentatonic scale, like a smart speaker pairing, and every two seconds open with the same rising three-note call: the SonoCode sound mark. No shrill highs. Prefer music? Choose Genie, a slow, dreamy melody.',
 	why3T: 'Survives a real room',
 	why3D:
 		'A 21 ms guard interval absorbs echoes, a missed second costs nothing (fountain code), and the two devices’ clocks do not need to agree.',
@@ -100,11 +100,12 @@ const en = {
 	speedMax: 'Max',
 	volume: 'Volume',
 	sound: 'Sound',
+	styleSignal: 'Signal',
 	styleGenie: 'Genie',
 	styleMusic: 'Chimes',
 	stylePlain: 'Plain',
 	styleTip:
-		'Chimes sound pleasant; Plain reaches a little farther. The faster speeds play gentler chimes.',
+		'Signal: the beeps of data, each phrase opening with the SonoCode call. Genie: warm and soft. Chimes: bright. Plain: soft noise, reaches a little farther.',
 	listen: 'Listen to a sample',
 	stopListen: 'Stop the sample',
 	preparing: 'Preparing…',
@@ -184,21 +185,21 @@ const zh: Dict = {
 
 	heroTitle: '用声音传文件。',
 	heroSub:
-		'一台设备播放一段轻柔梦幻的旋律，另一台用麦克风收听，逐字节还原文件。不需要 Wi-Fi、蓝牙、配对或账号。',
+		'一台设备播放一串轻快的“滴嘟”声，另一台用麦克风收听，逐字节还原文件。不需要 Wi-Fi、蓝牙、配对或账号。',
 	heroNote: '手机和电脑的浏览器都能用，什么都不上传。',
 	howTitle: '怎么用',
 	how1T: '选文件，或输入一段话',
 	how1D: '在发送设备上打开“发送”。文字作为消息发送，任何文件都可以。',
 	how2T: '播放',
-	how2D: '扬声器把数据播放成一段轻柔的旋律，每一秒都带着新数据，直到你停止。',
+	how2D: '扬声器把数据播放成轻柔的“滴嘟”声，每一秒都带着新数据，直到你停止。',
 	how3T: '在另一台设备上收听',
 	how3D: '打开“接收”并允许麦克风。随时开始都行：每一秒声音都带着新数据，不需要重听。',
 	whyTitle: '简单、稳定、快',
 	why1T: '空中传输最高 1.8 KB/s',
 	why1D: '在 1.5–9 kHz 之间同时使用 640 个音调（OFDM），配合强纠错码。一条短消息大约两秒送达。',
-	why2T: '听起来像音乐，不是噪音',
+	why2T: '一听就认得出的声音',
 	why2D:
-		'每个音调都在传数据，但它们的响度被编排成音乐：舒缓的铃音旋律，衬着每两秒变换一次的温暖、梦幻的和弦。没有刺耳的高音和哔哔声。',
+		'每个音调都在传数据，但它们的响度被编排成在五声音阶上跳动的纯净“滴嘟”声，就像智能音箱配网时那样；每两秒都以同一个上行的三音开头，这就是 SonoCode 的标志音。没有刺耳的高音。更喜欢音乐？可以选“精灵”，一段舒缓梦幻的旋律。',
 	why3T: '适应真实房间',
 	why3D: '21 毫秒的保护间隔吸收回声；漏听一秒也不损失（喷泉码）；两台设备的时钟不必一致。',
 	why4T: '单向、私密',
@@ -244,10 +245,12 @@ const zh: Dict = {
 	speedMax: '极限',
 	volume: '音量',
 	sound: '音色',
+	styleSignal: '声波',
 	styleGenie: '精灵',
 	styleMusic: '风铃',
 	stylePlain: '朴素',
-	styleTip: '精灵：温暖柔和；风铃：明亮；朴素：轻柔的沙沙声，传得稍远一些。',
+	styleTip:
+		'声波：清脆的“滴嘟”数据声，每段以 SonoCode 的标志音开头；精灵：温暖柔和；风铃：明亮；朴素：轻柔的沙沙声，传得稍远一些。',
 	listen: '试听',
 	stopListen: '停止试听',
 	preparing: '正在准备…',

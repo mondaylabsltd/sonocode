@@ -8,6 +8,10 @@ import { RATES } from '../src/core/codec.js';
 
 const CASES = [
   ['clean', 'genie', [1, 2, 3, 4], 3, 1],
+  ['clean', 'signal', [1, 2, 3, 4], 3, 1],
+  ['measured room', 'signal', [1, 2, 3], 1, 1],
+  ['close', 'signal', [3, 4], 2, 0.95],
+  ['desk', 'signal', [4], 3, 0.95],
   ['snr15', 'genie', [1, 2], 1, 0.95],
   ['snr20', 'genie', [3], 1, 1],
   ['ppm-300', 'genie', [1, 2, 3], 1, 1],

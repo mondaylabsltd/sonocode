@@ -26,7 +26,7 @@ export function makeSignal({ mod = 2, rate = 0, frames = 6, seed = 1, level = 0.
       msgs.push(sealPacket(msg));
     }
     sent.push(msgs);
-    const shape = { pre: PREAMBLE_GAINS, data: style === 'plain' ? () => GAINS : (sym) => dataGains(f, sym, mod, style === 'chimes' ? 'chimes' : 'genie') };
+    const shape = { pre: PREAMBLE_GAINS, data: style === 'plain' ? () => GAINS : (sym) => dataGains(f, sym, mod, style) };
     const s = modulateFrame({ mod, rate }, encodeFrame(mod, rate, msgs), level, shape);
     for (let i = 0; i < s.length; i++) out[f * FRAME_LEN + i] += s[i];
   }

@@ -61,7 +61,7 @@ struct SendVM: Decodable, Equatable {
     var playedText: String
     var playing: Bool
     var speed: String
-    var style: String // genie | chimes | plain
+    var style: String // signal | genie | chimes | plain
     var volume: Float
     var volumeText: String
     var speeds: [SpeedVM]

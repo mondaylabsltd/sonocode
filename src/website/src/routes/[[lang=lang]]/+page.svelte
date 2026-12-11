@@ -32,7 +32,7 @@
 		const h = 0.35 + 0.65 * Math.sin(Math.PI * x) * (0.75 + 0.25 * Math.sin(i * 1.7));
 		return { h: Math.round(h * 150), d: ((i * 0.137) % 1.6).toFixed(2) };
 	});
-	// A sample: four frames of real SonoCode sound (Fast, chimes), made here and played once.
+	// A sample: four frames of real SonoCode sound (Fast, the default Signal sound), made here and played once.
 	let sample: AudioContext | null = $state(null);
 	async function listen() {
 		if (sample) return stopSample();

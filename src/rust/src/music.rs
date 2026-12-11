@@ -1,7 +1,10 @@
 //! Musical shaping of the carriers (PROTOCOL §6.5, sender side; receivers do not depend on it).
 //! Every carrier keeps carrying data; only its loudness changes.
 //!
-//! * genie (default): Am(add9) – Fmaj7 – C(add9) – G6, a slow pentatonic bell melody, 1.5–3.6 kHz.
+//! * signal (default): the sound of data, a pure beep on every symbol hopping over an A major
+//!   pentatonic scale (1.76–4.43 kHz) over a soft open fifth, every frame opening with the same
+//!   rising call A6 – E7 – A7.
+//! * genie: Am(add9) – Fmaj7 – C(add9) – G6, a slow pentatonic bell melody, 1.5–3.6 kHz.
 //! * chimes: A major I–V–vi–IV, a quick arpeggio of the chord, 1.6–5 kHz.
 
 use crate::phy::{carrier_freq, comfort_gain, C};
@@ -10,6 +13,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Theme {
+    Signal,
     Genie,
     Chimes,
 }
@@ -46,7 +50,7 @@ const CHIMES: ThemeDef = ThemeDef {
 
 fn def(t: Theme) -> &'static ThemeDef {
     match t {
-        Theme::Genie => &GENIE,
+        Theme::Genie | Theme::Signal => &GENIE,
         Theme::Chimes => &CHIMES,
     }
 }
@@ -146,6 +150,9 @@ fn melody(theme: Theme, chord: usize) -> Vec<f64> {
 
 /// Amplitudes of data symbol `s` of frame number `frame`.
 pub fn data_gains(frame: u64, s: usize, modulation: u8, theme: Theme) -> Arc<Vec<f64>> {
+    if theme == Theme::Signal {
+        return signal_gains(&signal_script(frame)[s], depth_for(modulation));
+    }
     let t = def(theme);
     let chord = (frame % t.chords.len() as u64) as usize;
     let m = melody(theme, chord);
@@ -157,4 +164,101 @@ pub fn data_gains(frame: u64, s: usize, modulation: u8, theme: Theme) -> Arc<Vec
 /// Amplitudes of the preamble and header: the plain comfort gains (§6.2).
 pub fn preamble_gains() -> &'static [f64] {
     crate::phy::gains()
+}
+
+// ---- signal -------------------------------------------------------------------------------
+
+const SIGNAL_BED: [i32; 2] = [0, 7];
+const SIGNAL_LOW: [i32; 4] = [24, 26, 28, 31];
+const SIGNAL_HIGH: [i32; 4] = [33, 36, 38, 40];
+const SIGNAL_CALL: [i32; 3] = [24, 31, 36];
+const SIGNAL_WIDTH: f64 = 0.2;
+const SIGNAL_REF: f64 = 1760.0;
+// (floor dB relative to the drone, drone dB relative to a beep, brighten)
+const SIGNAL_DEPTHS: [(f64, f64, f64); 2] = [(-8.0, -9.0, 0.0), (-6.0, -6.0, 0.25)];
+
+/// Carrier amplitudes with the beeps `notes` (semitones from A4) over the open fifth.
+pub fn signal_gains(notes: &[i32], depth: usize) -> Arc<Vec<f64>> {
+    static CACHE: OnceLock<Mutex<HashMap<(Vec<i32>, usize), Arc<Vec<f64>>>>> = OnceLock::new();
+    let key = (notes.to_vec(), depth);
+    let mut map = CACHE.get_or_init(|| Mutex::new(HashMap::new())).lock().unwrap();
+    if let Some(g) = map.get(&key) {
+        return g.clone();
+    }
+    let (floor_db, bed_db, brighten) = SIGNAL_DEPTHS[depth];
+    let bed = 10f64.powf(bed_db / 20.0);
+    let floor = 10f64.powf(floor_db / 20.0);
+    let mut g = vec![0.0; C];
+    let (mut plain, mut shaped) = (0.0, 0.0);
+    for q in 0..C {
+        let f = carrier_freq(q);
+        let s = semis(f);
+        let mut v: f64 = 0.0;
+        for &pc in &SIGNAL_BED {
+            let d = note_distance(s, pc);
+            v = v.max((-(d * d) / (2.0 * WIDTH * WIDTH)).exp());
+        }
+        let base = comfort_gain(f) * (f / 1500.0).powf(brighten);
+        let mut amp = base * bed * floor.max(v);
+        for &n in notes {
+            let d = s - n as f64;
+            amp = amp.max(base * (f / SIGNAL_REF).powf(0.375) * (-(d * d) / (2.0 * SIGNAL_WIDTH * SIGNAL_WIDTH)).exp());
+        }
+        g[q] = amp;
+        plain += comfort_gain(f).powi(2);
+        shaped += amp * amp;
+    }
+    let k = (plain / shaped).sqrt();
+    for v in g.iter_mut() {
+        *v *= k;
+    }
+    let g = Arc::new(g);
+    map.insert(key, g.clone());
+    g
+}
+
+/// The beeps of the 16 data symbols of frame `frame` (the same in every implementation).
+pub fn signal_script(frame: u64) -> Vec<Vec<i32>> {
+    let mut x = (frame as u32).wrapping_mul(2654435761).wrapping_add(0x50c0de30);
+    let mut pick = |n: usize| -> usize {
+        x = x.wrapping_mul(1664525).wrapping_add(1013904223);
+        ((x >> 16) as usize) % n
+    };
+    let all: Vec<i32> = SIGNAL_LOW.iter().chain(SIGNAL_HIGH.iter()).copied().collect();
+    let mut m: Vec<Vec<i32>> = SIGNAL_CALL.iter().map(|&n| vec![n]).collect();
+    let mut last = SIGNAL_CALL[SIGNAL_CALL.len() - 1];
+    let note = |set: &[i32], pick: &mut dyn FnMut(usize) -> usize, last: &mut i32| -> i32 {
+        let i = pick(set.len());
+        let mut n = set[i];
+        if n == *last {
+            n = set[(i + 1) % set.len()];
+        }
+        *last = n;
+        n
+    };
+    while m.len() < 16 {
+        let w = pick(8);
+        if w < 3 {
+            let a = note(&all, &mut pick, &mut last);
+            let b = note(&all, &mut pick, &mut last);
+            m.push(vec![a]);
+            m.push(vec![b]);
+        } else if w < 5 {
+            let i = pick(SIGNAL_LOW.len() - 1);
+            let (a, b) = (SIGNAL_LOW[i], SIGNAL_LOW[i + 1]);
+            m.extend([vec![a], vec![b], vec![a], vec![b]]);
+            last = b;
+        } else if w < 7 {
+            let a = note(&SIGNAL_HIGH, &mut pick, &mut last);
+            let b = note(&SIGNAL_HIGH, &mut pick, &mut last);
+            m.push(vec![a]);
+            m.push(vec![b]);
+        } else {
+            let lo = note(&SIGNAL_LOW, &mut pick, &mut last);
+            let hi = note(&SIGNAL_HIGH, &mut pick, &mut last);
+            m.push(vec![lo, hi]);
+        }
+    }
+    m.truncate(16);
+    m
 }

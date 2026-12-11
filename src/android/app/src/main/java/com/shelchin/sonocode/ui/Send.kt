@@ -223,7 +223,7 @@ private fun Settings(model: AppModel, s: SendVM, blur: () -> Unit) {
     }
     Field(model.t("sound")) {
         Segmented(
-            listOf("genie" to model.t("styleGenie"), "chimes" to model.t("styleChimes"), "plain" to model.t("stylePlain")),
+            listOf("signal" to model.t("styleSignal"), "genie" to model.t("styleGenie"), "chimes" to model.t("styleChimes"), "plain" to model.t("stylePlain")),
             s.style,
         ) {
             blur()

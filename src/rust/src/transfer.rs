@@ -74,6 +74,7 @@ pub fn prepare(file: &[u8], name: &str, compress: bool) -> Prepared {
 /// The sound of a transfer (§6): a musical theme, or the plain comfort gains.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Style {
+    Signal,
     Genie,
     Chimes,
     Plain,
@@ -188,8 +189,12 @@ impl Sender {
                 let data = |_s: usize| g;
                 modulate_frame(h, &bits, self.level, Some(&Shape { pre: preamble_gains(), data: &data }))
             }
-            Style::Genie | Style::Chimes => {
-                let theme = if self.style == Style::Chimes { Theme::Chimes } else { Theme::Genie };
+            Style::Signal | Style::Genie | Style::Chimes => {
+                let theme = match self.style {
+                    Style::Chimes => Theme::Chimes,
+                    Style::Genie => Theme::Genie,
+                    _ => Theme::Signal,
+                };
                 let sets: Vec<_> = (0..crate::phy::D).map(|s| data_gains(frame, s, self.modulation, theme)).collect();
                 let data = |s: usize| sets[s].as_slice();
                 modulate_frame(h, &bits, self.level, Some(&Shape { pre: preamble_gains(), data: &data }))

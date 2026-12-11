@@ -242,7 +242,7 @@ private struct SendSettings: View {
             }
             VStack(alignment: .leading, spacing: 8) {
                 FieldLabel(text: model.t("sound"))
-                Segmented(items: [("genie", model.t("styleGenie")), ("chimes", model.t("styleChimes")), ("plain", model.t("stylePlain"))],
+                Segmented(items: [("signal", model.t("styleSignal")), ("genie", model.t("styleGenie")), ("chimes", model.t("styleChimes")), ("plain", model.t("stylePlain"))],
                           selected: send.style, fill: true) { model.dispatch(Ev.style($0)) }
                 Tip(text: model.t("styleTip"))
             }

@@ -16,17 +16,17 @@ export const TEXT_NAME = 'message.txt';
 const AHEAD = 2.2; // seconds of sound scheduled ahead
 const FADE = 0.08; // seconds of fade at start, stop and pause
 
-export type Style = 'genie' | 'chimes' | 'plain';
+export type Style = 'signal' | 'genie' | 'chimes' | 'plain';
 export interface Prefs {
 	speed: Speed;
 	volume: number; // 0..1
 	source: 'file' | 'text';
-	style: Style; // genie (warm, default), chimes (bright), plain (soft noise, a little more range)
+	style: Style; // signal (the beeps of data, default), genie (warm), chimes (bright), plain (soft noise, a little more range)
 }
 
 const PREFS_KEY = 'sono.send.v1';
 function loadPrefs(): Prefs {
-	const d: Prefs = { speed: 'fast', volume: 0.9, source: 'file', style: 'genie' };
+	const d: Prefs = { speed: 'fast', volume: 0.9, source: 'file', style: 'signal' };
 	try {
 		return { ...d, ...JSON.parse(localStorage.getItem(PREFS_KEY) || '{}') };
 	} catch {
@@ -35,7 +35,7 @@ function loadPrefs(): Prefs {
 }
 
 export class SendController {
-	prefs = $state<Prefs>({ speed: 'fast', volume: 0.9, source: 'file', style: 'genie' });
+	prefs = $state<Prefs>({ speed: 'fast', volume: 0.9, source: 'file', style: 'signal' });
 	sending = $state(false); // a transfer is loaded (playing or paused)
 	playing = $state(false);
 	preparing = $state(false);

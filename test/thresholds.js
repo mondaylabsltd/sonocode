@@ -13,7 +13,7 @@ for (const [mod, rate] of combos) {
     const { samples, sent } = makeSignal({ mod, rate, frames: 5, seed: mod * 7 + rate });
     let need = null;
     let measured = null;
-    for (let snr = Number(process.env.FROM || 0); snr <= 36; snr += 1.5) {
+    for (let snr = Number(process.env.FROM || 0); snr <= 36; snr += Number(process.env.STEP || 1.5)) {
       const { frames } = listenAll(channel(samples, { ...room, snr, seed: 3 }));
       const s = score(sent, frames);
       if (s.ok >= 0.95 * s.total && !s.bad) {

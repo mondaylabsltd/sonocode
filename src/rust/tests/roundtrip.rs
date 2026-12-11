@@ -26,8 +26,9 @@ fn roundtrip(speed: &str, style: Style, ppm: f64) {
 #[test]
 fn every_speed_and_style() {
     for (speed, _, _) in SPEEDS {
-        roundtrip(speed, Style::Genie, 0.0);
+        roundtrip(speed, Style::Signal, 0.0);
     }
+    roundtrip("fastest", Style::Genie, -60.0);
     roundtrip("fast", Style::Chimes, 120.0);
     roundtrip("normal", Style::Plain, -200.0);
 }

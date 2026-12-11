@@ -176,12 +176,12 @@ fn speeds(root: &Root) -> AnyElement {
     div().flex().flex_col().gap(px(8.)).child(field_label(root.t("speed"))).child(grid).into_any_element()
 }
 
-/// Sound: Genie, Chimes, Plain, and the tip.
+/// Sound: Signal, Genie, Chimes, Plain, and the tip.
 fn sound(root: &Root) -> AnyElement {
     let rt = root.rt.clone();
     let seg = segmented(
         "style",
-        vec![(Style::Genie, root.t("styleGenie").into()), (Style::Chimes, root.t("styleChimes").into()), (Style::Plain, root.t("stylePlain").into())],
+        vec![(Style::Signal, root.t("styleSignal").into()), (Style::Genie, root.t("styleGenie").into()), (Style::Chimes, root.t("styleChimes").into()), (Style::Plain, root.t("stylePlain").into())],
         root.view.send.style,
         move |value, _, _| rt.dispatch(Event::SetStyle { value }),
     );

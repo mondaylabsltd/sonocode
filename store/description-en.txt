@@ -1,12 +1,12 @@
 SonoCode — send files with sound.
 
-One device plays a soft, dreamy melody; the other listens with its microphone and rebuilds the file, byte for byte. No Wi-Fi, no Bluetooth, no pairing, no account. Once installed, the app works fully offline.
+One device plays soft, chirping beeps; the other listens with its microphone and rebuilds the file, byte for byte. No Wi-Fi, no Bluetooth, no pairing, no account. Once installed, the app works fully offline.
 
 SEND WHAT YOU NEED
 Choose a file or a picture, or type a message. Hold the receiving device near the speaker. Text opens in a reader with clickable links; pictures and files can be saved or shared. Files up to 32 MB; sound is best for messages, links, keys, notes and small files.
 
 FAST, AND EASY ON THE EARS
-Up to 1.8 KB/s through the air, with five speeds from Robust to Max. Every one of 640 tones carries data, but their loudness is shaped into music: a slow, bell-like melody over warm chords. No shrill highs, no beeps.
+Up to 1.8 KB/s through the air, with five speeds from Robust to Max. Every one of 640 tones carries data, but their loudness is shaped into soft, pure beeps over a pentatonic scale, like a smart speaker pairing, each phrase opening with the SonoCode call. No shrill highs. Prefer music? Choose Genie, a slow, dreamy melody, or Chimes.
 
 NOTHING TO MISS
 Start listening at any time. Every second of sound carries new data, so a missed moment costs nothing. The receiver shows the signal quality and tells you when the sender can go faster.

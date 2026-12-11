@@ -2,7 +2,7 @@
 //! SONO_SCRIPT, commands separated by `;`:
 //!
 //!   nav:<home|send|receive>  lang  tab:<file|text>  text:<s>  sendtext  json  file:<path>
-//!   demo:<bytes>  play  close  speed:<robust|normal|fast|fastest|max>  style:<genie|chimes|plain>
+//!   demo:<bytes>  play  close  speed:<robust|normal|fast|fastest|max>  style:<signal|genie|chimes|plain>
 //!   volume:<0.05..1>  listen  stop  again  pretty:<0|1>  wrap  font:<±n>  size:<w>x<h>
 //!   wait:<seconds>  diag  quit
 //!   loopback:<text>  loopback-json  loopback-file:<path>
@@ -64,7 +64,8 @@ pub async fn run(this: WeakEntity<Root>, cx: &mut AsyncWindowContext, script: St
                 let value = match arg {
                     "chimes" => Style::Chimes,
                     "plain" => Style::Plain,
-                    _ => Style::Genie,
+                    "genie" => Style::Genie,
+                    _ => Style::Signal,
                 };
                 rt.dispatch(Event::SetStyle { value });
             }

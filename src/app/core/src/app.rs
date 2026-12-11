@@ -68,7 +68,7 @@ impl Speed {
     }
 
     /// The SNR the receiver measures that this speed needs, with about 2.5 dB of margin
-    /// (genie style; test/thresholds.js).
+    /// (genie style; the signal style needs up to 0.8 dB less; test/thresholds.js).
     fn needs_db(self) -> f64 {
         [5.5, 9.5, 12.5, 16.0, 17.5][self as usize]
     }
@@ -82,6 +82,7 @@ impl Speed {
 #[serde(rename_all = "snake_case")]
 pub enum Style {
     #[default]
+    Signal,
     Genie,
     Chimes,
     Plain,
@@ -90,6 +91,7 @@ pub enum Style {
 impl Style {
     pub fn wire(self) -> WireStyle {
         match self {
+            Style::Signal => WireStyle::Signal,
             Style::Genie => WireStyle::Genie,
             Style::Chimes => WireStyle::Chimes,
             Style::Plain => WireStyle::Plain,
@@ -125,7 +127,7 @@ pub struct Prefs {
 
 impl Default for Prefs {
     fn default() -> Self {
-        Prefs { lang: None, speed: Speed::Fast, style: Style::Genie, volume: 0.9, source: SourceTab::File, reader: ReaderPrefs::default() }
+        Prefs { lang: None, speed: Speed::Fast, style: Style::Signal, volume: 0.9, source: SourceTab::File, reader: ReaderPrefs::default() }
     }
 }
 

@@ -6,7 +6,7 @@ Send files with sound. The sender plays a file through a loudspeaker; the receiv
 
 ## What it sounds like
 
-Not like a modem. Every one of the 640 carriers carries data, but their loudness is shaped into music. The default **Genie** theme plays a slow, bell-like pentatonic melody (about five notes a second, low in the band) over warm, dreamy chords that change every two seconds: Am(add9), Fmaj7, C(add9), G6. The spectrum falls 6 dB per octave, dips where the ear is most sensitive, and stops at 9 kHz; neighbouring symbols cross-fade, and playback fades in and out. **Chimes** is brighter (a quick major arpeggio); **Plain** is soft noise and reaches a little farther. The receiver does not care which: themes are the sender's choice. Samples are in [`samples/`](samples); the home page plays one made by the real encoder.
+Like a smart speaker pairing, not like a modem. Every one of the 640 carriers carries data, but their loudness is shaped. The default **Signal** sound is the sound of data: a pure beep on every symbol (about nine a second) hopping over an A major pentatonic scale between 1.8 and 4.4 kHz, with low trills and two-tone beeps, over a soft open fifth; every two-second phrase opens with the same rising call, A6–E7–A7, the SonoCode sound mark. It costs no speed: every speed needs as much signal as with Genie, or up to 0.8 dB less (spec, Appendix C). **Genie** plays a slow, bell-like pentatonic melody (about five notes a second, low in the band) over warm, dreamy chords that change every two seconds: Am(add9), Fmaj7, C(add9), G6. The spectrum falls 6 dB per octave, dips where the ear is most sensitive, and stops at 9 kHz; neighbouring symbols cross-fade, and playback fades in and out. **Chimes** is brighter (a quick major arpeggio); **Plain** is soft noise and reaches a little farther. The receiver does not care which: themes are the sender's choice. Samples are in [`samples/`](samples); the home page plays one made by the real encoder.
 
 ## Speeds
 
@@ -77,7 +77,7 @@ src/core/                        JavaScript reference implementation
   phy.js                           OFDM frames: modulation, demodulation, timing and clock tracking
   listen.js                        detection (Schmidl–Cox + matched filter), flywheel, resampling
   codec.js, conv.js, rs.js         frame layout, convolutional code + Viterbi, Reed–Solomon
-  music.js                         the musical themes of the carriers (genie, chimes)
+  music.js                         the sounds of the carriers (signal, genie, chimes)
   packet.js, fountain.js, transfer.js   packets, descriptor, fountain code, sender and receiver
 src/rust/                        Rust implementation (zero dependencies), bit-exact with src/core
 src/app/                         the native apps' shared core (state machine, audio runtime, uniffi)

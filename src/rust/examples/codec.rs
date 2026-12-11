@@ -1,6 +1,7 @@
 // Interoperability helper for test/test-rust.js.
 //   codec encode <file> <out.f32> <speed> <style> <frames>   file -> 48 kHz mono f32 samples
 //   codec decode <in.f32> <out-file>                         samples -> file (exit 1 if none)
+//   codec gains <style> <frames>                             a checksum of the data symbols' gains
 use sono::transfer::{prepare, AudioReceiver, Finish, Sender, Style, SPEEDS};
 use std::io::Write;
 
@@ -13,7 +14,8 @@ fn main() {
             let style = match a[5].as_str() {
                 "chimes" => Style::Chimes,
                 "plain" => Style::Plain,
-                _ => Style::Genie,
+                "genie" => Style::Genie,
+                _ => Style::Signal,
             };
             let mut tx = Sender::new(&prepare(&data, "rust.bin", true), m, r, style, 0x2b2b).unwrap();
             let frames: usize = a[6].parse().unwrap();
@@ -21,6 +23,26 @@ fn main() {
             for _ in 0..frames {
                 for v in tx.next_chunk() {
                     out.write_all(&v.to_le_bytes()).unwrap();
+                }
+            }
+        }
+        Some("gains") => {
+            use sono::music::{data_gains, Theme};
+            let theme = match a[2].as_str() {
+                "chimes" => Theme::Chimes,
+                "genie" => Theme::Genie,
+                _ => Theme::Signal,
+            };
+            let frames: u64 = a[3].parse().unwrap();
+            for f in 0..frames {
+                for m in [1u8, 4] {
+                    let sums: Vec<String> = (0..sono::phy::D)
+                        .map(|s| {
+                            let g = data_gains(f, s, m, theme);
+                            format!("{:.9}", g.iter().enumerate().map(|(q, v)| v * (1.0 + q as f64 / 7.0)).sum::<f64>())
+                        })
+                        .collect();
+                    println!("{}", sums.join(" "));
                 }
             }
         }

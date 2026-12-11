@@ -53,7 +53,7 @@ Bits of a byte are numbered from the most significant (bit 7). Where a byte sequ
 5. A frame starts with a preamble (the same symbol twice) for detection and timing, and a header symbol that gives the modulation and the code rate. A frame lasts 2.005 s.
 6. The receiver finds preambles, follows the timing and the clock offset of the sender, decodes the frames, and gives the packets to the fountain decoder. The file arrives when enough packets of any frames have arrived.
 
-Because the data is in the phase change of each carrier from one symbol to the next, the receiver needs no estimate of the room, the loudspeaker or the microphone: they rotate and scale each carrier, and that cancels between neighbouring symbols. For the same reason the loudness of each carrier is free: the sender uses it to make the sound pleasant (§6.5).
+Because the data is in the phase change of each carrier from one symbol to the next, the receiver needs no estimate of the room, the loudspeaker or the microphone: they rotate and scale each carrier, and that cancels between neighbouring symbols. For the same reason the loudness of each carrier is free: the sender uses it to make the sound pleasant (§6.5, §6.6).
 
 ## 4 Signal
 
@@ -162,7 +162,7 @@ In the plain style the data symbols use the comfort gains, like the preamble.
 
 In the musical styles the energy of the data symbols is gathered on the notes of a chord, and a melody note at a time is lifted above them. The signal then sounds like music rather than noise, and every carrier still carries data. The reference shaping (`src/core/music.js`) has two themes:
 
-| | Genie (default) | Chimes |
+| | Genie | Chimes |
 |---|---|---|
 | Chords, frame f mod 4 | Am(add9), Fmaj7, C(add9), G6 | A, E, F♯m, D (I–V–vi–IV in A) |
 | Melody notes | A minor pentatonic, 1.5–3.6 kHz | the chord's notes, 1.6–5 kHz |
@@ -175,6 +175,17 @@ In the musical styles the energy of the data symbols is gathered on the notes of
 - Each shape is scaled to the same total power as the comfort gains.
 
 The cost is signal-to-noise ratio on the quieter carriers (Appendix C.1).
+
+### 6.6 Data symbols: signal style (informative, the reference default)
+
+The sound of data, like the tones of an acoustic pairing: each data symbol (107 ms, 9.4 a second) carries one or two nearly pure beeps that hop over a scale, over a soft drone, and every frame opens with the same rising call, the sound mark of SonoCode. The beeps are amplitude shapes like those of §6.5; every carrier still carries data.
+
+- Notes, in semitones n from A4 (f = 440 · 2^(n/12)): low register 24, 26, 28, 31 (A6 B6 C♯7 E7, 1.76–2.64 kHz), high register 33, 36, 38, 40 (F♯7 A7 B7 C♯8, 2.96–4.43 kHz), all in A major pentatonic.
+- Drone: the pitch classes A and E (an open fifth), shaped like the bed of §6.5 (width 0.3 semitones).
+- Shape of a symbol with beeps n₁ (, n₂): each carrier gets `max(base · bed · max(floor, drone), base · (f / 1760)^0.375 · exp(−(s − nᵢ)² / (2 · 0.2²)))` for every beep, where s is the carrier's pitch in semitones from A4 and `base` the comfort gain (with the D16PSK brightening of §6.5). Depths: DBPSK–D8PSK floor −8 dB below the drone and the drone −9 dB below a beep; D16PSK −6 dB and −6 dB. The shape is scaled to the power of the comfort gains.
+- Script of frame f: symbols 0–2 are the call 24, 31, 36. The rest are drawn with a 32-bit generator: x₀ = f · 2654435761 + 0x50C0DE30, x ← x · 1664525 + 1013904223 (mod 2³²), and pick(n) = (x >> 16) mod n after each step. A note from a set: i = pick(size), and if that note equals the previous beep, the next one in the set (cyclically). Until 16 symbols are filled (the last word cut): w = pick(8); w < 3: a chirp, two notes from both registers; w < 5: a gurgle, i = pick(3), then low[i], low[i+1], low[i], low[i+1]; w < 7: a leap, two notes from the high register; else a two-tone beep, one low and one high note in the same symbol.
+
+Against the genie style it needs the same signal or up to 0.8 dB less (Appendix C.1), and makes fewer false starts of the detector.
 
 ## 7 Coding of a frame
 
@@ -617,15 +628,15 @@ next():    state = state + 0x9E3779B9        32-bit arithmetic
 
 ### C.1 Thresholds
 
-Lowest signal-to-noise ratio (pink noise, in the band) at which a speed delivers 95 % of its packets, simulated with a clock offset and without a room (`test/thresholds.js`, genie style). "Receiver" is the SNR that the reference receiver measures on the header at that point.
+Lowest signal-to-noise ratio (pink noise, in the band) at which a speed delivers 95 % of its packets, without a room, in 0.5 dB steps (`ROOM=0 STEP=0.5 STYLE=… node test/thresholds.js`). "Receiver" is the SNR that the reference receiver measures on the header at that point.
 
-| Speed | Payload | Channel SNR | Receiver measures |
+| Speed | Payload | Channel SNR, signal / genie | Receiver measures, signal / genie |
 |---|---|---|---|
-| Robust (DBPSK 1/2) | 251 B/s | 9 dB | 3.1 dB |
-| Normal (DQPSK 2/3) | 670 B/s | 13.5 dB | 7.1 dB |
-| Fast (D8PSK 2/3) | 1089 B/s | 16.5 dB | 10.1 dB |
-| Fastest (D16PSK 3/4) | 1676 B/s | 19.5 dB | 13.7 dB |
-| Max (D16PSK 5/6) | 1843 B/s | 21 dB | 15.1 dB |
+| Robust (DBPSK 1/2) | 251 B/s | 8.5 / 8.5 dB | 1.7 / 1.9 dB |
+| Normal (DQPSK 2/3) | 670 B/s | 12 / 12.5 dB | 5.3 / 6.1 dB |
+| Fast (D8PSK 2/3) | 1089 B/s | 16 / 16.5 dB | 9.4 / 10.1 dB |
+| Fastest (D16PSK 3/4) | 1676 B/s | 19 / 19.5 dB | 13.0 / 13.7 dB |
+| Max (D16PSK 5/6) | 1843 B/s | 21 / 21 dB | 14.9 / 15.1 dB |
 
 The plain style needs up to 3 dB less (measured with the earlier −3 dB per octave comfort gains: Normal 10.5 dB, Fast 12 dB, Fastest and Max 19.5 dB, at the 1.5 dB steps of the test). In reverberant rooms it also goes further: with RT60 0.3 s and a direct-to-reverberant ratio of 6 dB, the reference receiver decodes D8PSK in the plain style and DQPSK in the genie style.
 

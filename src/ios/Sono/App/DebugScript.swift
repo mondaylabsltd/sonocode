@@ -10,7 +10,7 @@ import UIKit
 ///
 /// Commands: nav:<home|send|receive>, lang, tab:<file|text>, text:<s>, sendtext, demo:<bytes>,
 /// file:<name>:<bytes>, json (a sample JSON message), image (a generated PNG), play, close,
-/// speed:<robust|normal|fast|fastest|max>, style:<genie|chimes|plain>, volume:<0.05–1>,
+/// speed:<robust|normal|fast|fastest|max>, style:<signal|genie|chimes|plain>, volume:<0.05–1>,
 /// listen, stop, again, loop:<text> (a second core sends <text> into the simulated microphone:
 /// needs SONO_FAKE_MIC=1; then `listen`), loopjson, loopfile:<bytes>, loopimage, wait:<seconds>, snap:<name> (PNG in
 /// Documents), dump[:<name>] (the view as JSON in Documents), keep (the received file to Documents), event:<json>.

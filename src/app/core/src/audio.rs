@@ -113,7 +113,7 @@ impl SendAudio {
                 converted: VecDeque::new(),
                 played: 0,
                 generation: 0,
-                want: ((3, 1), sono::transfer::Style::Genie),
+                want: ((3, 1), sono::transfer::Style::Signal),
             }),
             Condvar::new(),
         ));

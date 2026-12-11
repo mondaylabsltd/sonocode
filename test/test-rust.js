@@ -23,10 +23,30 @@ const r = new Rng(9);
 const file = Uint8Array.from({ length: 6000 }, () => r.next() & 255);
 let failures = 0;
 
+// the sender's sound: the same gains in both implementations
+{
+  const { dataGains } = await import('../src/core/music.js');
+  const { D } = await import('../src/core/phy.js');
+  for (const style of ['signal', 'genie', 'chimes']) {
+    const want = [];
+    for (let f = 0; f < 40; f++)
+      for (const m of [1, 4]) {
+        const sums = [];
+        for (let s = 0; s < D; s++) sums.push(dataGains(f, s, m, style).reduce((a, v, q) => a + v * (1 + q / 7), 0).toFixed(9));
+        want.push(sums.join(' '));
+      }
+    const got = run('gains', style, '40').trim().split('\n');
+    const same = got.length === want.length && got.every((l, i) => l.split(' ').every((v, j) => Math.abs(Number(v) - Number(want[i].split(' ')[j])) < 1e-6));
+    console.log(`${same ? 'ok  ' : 'FAIL'} sound ${style}: JS and Rust gains ${same ? 'agree' : 'differ'}`);
+    if (!same) failures++;
+  }
+}
+
 for (const [speed, style, room] of [
   ['fast', 'genie', { rt60: 0.2, drr: 12, snr: 25, ppm: 60, seed: 4 }],
   ['max', 'plain', { rt60: 0.15, drr: 24, snr: 30, ppm: -40, seed: 5 }],
   ['robust', 'chimes', { rt60: 0.3, drr: 6, snr: 12, ppm: 90, seed: 6 }],
+  ['fastest', 'signal', { rt60: 0.15, drr: 18, snr: 30, ppm: 30, seed: 7 }],
 ]) {
   // JavaScript sends, Rust receives
   const tx = new Sender(await preparePayload(file, 'js.bin'), { ...SPEEDS[speed], style, tid: 77 });
