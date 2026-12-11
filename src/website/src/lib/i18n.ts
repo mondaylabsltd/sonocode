@@ -31,13 +31,14 @@ const en = {
 	// home
 	heroTitle: 'Send files with sound.',
 	heroSub:
-		'One device plays a soft rush of sound; another listens with its microphone and rebuilds the file, byte for byte. No Wi-Fi, no Bluetooth, no pairing, no account.',
+		'One device plays a soft run of chimes; another listens with its microphone and rebuilds the file, byte for byte. No Wi-Fi, no Bluetooth, no pairing, no account.',
 	heroNote: 'Works in the browser on phones and computers. Nothing is uploaded.',
 	howTitle: 'How it works',
 	how1T: 'Choose a file or type a message',
 	how1D: 'On the sending device, open Send. Text is sent as a message; any file works.',
 	how2T: 'Play it',
-	how2D: 'The speaker plays the data as a soft, steady sound, over and over, until you stop it.',
+	how2D:
+		'The speaker plays the data as a soft run of chimes, with new data every second, until you stop it.',
 	how3T: 'Listen on the other device',
 	how3D:
 		'Open Receive and allow the microphone. Start any time: every second of sound carries new data, and nothing has to be heard twice.',
@@ -182,13 +183,13 @@ const zh: Dict = {
 
 	heroTitle: '用声音传文件。',
 	heroSub:
-		'一台设备播放一段柔和的沙沙声，另一台用麦克风收听，逐字节还原文件。不需要 Wi-Fi、蓝牙、配对或账号。',
+		'一台设备播放一串轻柔的铃音，另一台用麦克风收听，逐字节还原文件。不需要 Wi-Fi、蓝牙、配对或账号。',
 	heroNote: '手机和电脑的浏览器都能用，什么都不上传。',
 	howTitle: '怎么用',
 	how1T: '选文件，或输入一段话',
 	how1D: '在发送设备上打开“发送”。文字作为消息发送，任何文件都可以。',
 	how2T: '播放',
-	how2D: '扬声器把数据播放成平稳柔和的声音，一直循环，直到你停止。',
+	how2D: '扬声器把数据播放成一串轻柔的铃音，每一秒都带着新数据，直到你停止。',
 	how3T: '在另一台设备上收听',
 	how3D: '打开“接收”并允许麦克风。随时开始都行：每一秒声音都带着新数据，不需要重听。',
 	whyTitle: '简单、稳定、快',

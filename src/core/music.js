@@ -24,12 +24,11 @@ const WIDTH = 0.3; // semitones: width of a note (Gaussian sigma)
 // (relative to the lifted note). The faster modulations need every carrier strong, so they get
 // a gentler shape (test/phy-sim.js, scenarios close and desk).
 const DEPTHS = [
-  { floor: -13, bed: -9 }, // DBPSK, DQPSK
-  { floor: -10, bed: -7 }, // D8PSK
+  { floor: -10, bed: -7 }, // DBPSK, DQPSK, D8PSK
   { floor: -7, bed: -5 }, // D16PSK
 ];
 /** Depth of the shaping for a modulation (bits per carrier 1..4). */
-export const depthFor = (mod) => (mod <= 2 ? 0 : mod - 2);
+export const depthFor = (mod) => (mod === 4 ? 1 : 0);
 const MELODY_LOW = 1600; // Hz: the register of the lifted notes
 const MELODY_HIGH = 5000;
 
@@ -77,13 +76,15 @@ export function musicGains(chord, note, depth = 0) {
       const d = noteDistance(s, pc);
       v = Math.max(v, Math.exp(-(d * d) / (2 * WIDTH * WIDTH)));
     }
-    v = bed * Math.max(floor, v);
-    if (lifted != null) {
-      const d = s - lifted;
-      v = Math.max(v, Math.exp(-(d * d) / (2 * WIDTH * WIDTH)));
-    }
     const base = comfortGain(f);
-    g[q] = base * v;
+    let amp = base * bed * Math.max(floor, v);
+    if (lifted != null) {
+      // the melody keeps the dip of the comfort gains and half of their tilt, so that its high
+      // notes still stand out above the bed
+      const d = s - lifted;
+      amp = Math.max(amp, base * (f / MELODY_LOW) ** 0.25 * Math.exp(-(d * d) / (2 * WIDTH * WIDTH)));
+    }
+    g[q] = amp;
     plain += base * base;
     shaped += g[q] * g[q];
   }

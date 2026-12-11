@@ -165,10 +165,10 @@ In the chime style (the reference default) the energy of the data symbols is gat
 - Chord of frame number `f` (counted by the sender from 0): `f mod 4` in A major, I–V–vi–IV: {A, C♯, E}, {E, G♯, B}, {F♯, A, C♯}, {D, F♯, A}.
 - Bed: each carrier gets `max(floor, exp(−d² / (2 · 0.3²)))`, where d is its distance in semitones to the nearest chord note in any octave.
 - Melody: in data symbol s, one chord note between 1.6 and 5 kHz is lifted; the lifted note walks up the chord and down again, one step per symbol (9.4 notes a second). The bed is `bed` dB below the lifted note.
-- The depth depends on the modulation, because the faster modulations need strong carriers everywhere: DBPSK and DQPSK floor −13 dB, bed −9 dB; D8PSK −10 dB, −7 dB; D16PSK −7 dB, −5 dB.
-- Each shape is multiplied by the comfort gains and scaled to the same total power as the comfort gains.
+- The depth depends on the modulation, because the fastest modulation needs strong carriers everywhere: DBPSK, DQPSK and D8PSK floor −10 dB, bed −7 dB; D16PSK floor −7 dB, bed −5 dB.
+- The bed and the floor are multiplied by the comfort gains; the lifted note by the comfort gains with half of their tilt undone (`· (f / 1600)^0.25`), so that its high notes still stand out. Each shape is scaled to the same total power as the comfort gains.
 
-The cost is signal-to-noise ratio on the quieter carriers: about 1.5–6 dB in the thresholds of Appendix C, depending on the modulation.
+The cost is signal-to-noise ratio on the quieter carriers (Appendix C.1).
 
 ## 7 Coding of a frame
 
@@ -615,17 +615,17 @@ Lowest signal-to-noise ratio (pink noise, in the band) at which a speed delivers
 
 | Speed | Payload | Channel SNR | Receiver measures |
 |---|---|---|---|
-| Robust (DBPSK 1/2) | 251 B/s | 9 dB | 3.2 dB |
-| Normal (DQPSK 2/3) | 670 B/s | 13.5 dB | 7.9 dB |
-| Fast (D8PSK 2/3) | 1089 B/s | 15 dB | 9.6 dB |
-| Fastest (D16PSK 3/4) | 1676 B/s | 19.5 dB | 14.5 dB |
+| Robust (DBPSK 1/2) | 251 B/s | 9 dB | 3.3 dB |
+| Normal (DQPSK 2/3) | 670 B/s | 12 dB | 6.5 dB |
+| Fast (D8PSK 2/3) | 1089 B/s | 15 dB | 9.5 dB |
+| Fastest (D16PSK 3/4) | 1676 B/s | 19.5 dB | 14.4 dB |
 | Max (D16PSK 5/6) | 1843 B/s | 21 dB | 15.8 dB |
 
-The plain style needs about 1.5–6 dB less. In reverberant rooms (RT60 0.3 s, direct-to-reverberant ratio 6 dB) the reference receiver decodes up to D8PSK in the plain style.
+The plain style needs up to 3 dB less (Normal 10.5 dB, Fast 12 dB, Fastest and Max 19.5 dB at the 1.5 dB steps of the test). In reverberant rooms it also goes further: with RT60 0.3 s and a direct-to-reverberant ratio of 6 dB, the reference receiver decodes D8PSK in the plain style and DQPSK in the chime style. In reverberant rooms (RT60 0.3 s, direct-to-reverberant ratio 6 dB) the reference receiver decodes up to D8PSK in the plain style.
 
 ### C.2 Over the air
 
-On a laptop (its own loudspeaker to its own microphone, about 25 dB SNR in a quiet room): every modulation at rate 1/2 and 3/4 delivered all packets, D16PSK 3/4 included; a 30 KB random file arrived at 1.19 KB/s with the earlier 7.5 kHz band. In the same room with speech and typing nearby (SNR 8–21 dB), Robust, Normal and Fast delivered all packets.
+A laptop, its own loudspeaker to its own microphone (`test/air.js`, `test/air-file.js`), quiet room, chime style: all five speeds delivered every packet at a measured SNR of 22–25 dB; a 50 000-byte random file at Max arrived after 14 frames, 28 s (1.79 KB/s), with all 308 packets correct. With speech and typing nearby (measured SNR 8–21 dB), Robust, Normal and Fast still delivered every packet. The web sender (Chromium) to the same microphone delivered a message in its first frame at 22 dB.
 
 ### C.3 Fountain overhead
 

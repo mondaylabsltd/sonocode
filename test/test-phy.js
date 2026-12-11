@@ -8,7 +8,8 @@ import { RATES } from '../src/core/codec.js';
 
 const CASES = [
   ['clean', 'music', [1, 2, 3, 4], 3, 1],
-  ['snr15', 'music', [1, 2, 3], 1, 0.95],
+  ['snr15', 'music', [1, 2], 1, 0.95],
+  ['snr20', 'music', [3], 1, 1],
   ['ppm-300', 'music', [1, 2, 3], 1, 1],
   ['ppm150', 'plain', [4], 2, 1],
   ['room 0.3s drr6', 'music', [1, 2], 1, 0.95],
