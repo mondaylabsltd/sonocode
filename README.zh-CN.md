@@ -6,7 +6,7 @@
 
 ## 听起来像什么
 
-不像调制解调器。640 个子载波每一个都在传数据，但它们的响度被编排成了音乐：一串轻快的铃音（每秒约九个音），衬着每两秒换一次的柔和和弦（I–V–vi–IV）。没有 9 kHz 以上的高音，在人耳最敏感的频段更轻，开始和停止都有淡入淡出。另有“朴素”音色（柔和的沙沙声），传得稍远一些。首页的“试听”用真实编码器现场生成。
+不像调制解调器。640 个子载波每一个都在传数据，但它们的响度被编排成了音乐。默认的**精灵**音色是一段舒缓、像铃声一样的五声音阶旋律（每秒约五个音，音区偏低），衬着每两秒变换一次的温暖、梦幻的和弦：Am(add9)、Fmaj7、C(add9)、G6。频谱每倍频程下降 6 dB，在人耳最敏感处再压低，9 kHz 以上没有声音；相邻符号之间交叉淡化，开始和停止都有淡入淡出。**风铃**更明亮（轻快的大调琶音）；**朴素**是轻柔的沙沙声，传得稍远一些。接收端不关心用哪种：音色完全由发送端决定。试听样本在 [`samples/`](samples)；首页的“试听”用真实编码器现场生成。
 
 ## 速度
 
@@ -48,7 +48,7 @@ bun run build          # 预渲染页面和 Cloudflare Worker
 import { Sender, AudioReceiver, preparePayload, SPEEDS } from './src/core/transfer.js';
 
 // 发送端：48 kHz 单声道采样，每次一帧（2 秒），无限循环
-const tx = new Sender(await preparePayload(bytes, 'notes.txt'), { ...SPEEDS.fast, style: 'music' });
+const tx = new Sender(await preparePayload(bytes, 'notes.txt'), { ...SPEEDS.fast, style: 'genie' });
 const chunk = tx.nextChunk(); // Float32Array，首尾相接地播放
 
 // 接收端：送入任意长度的 48 kHz 麦克风采样

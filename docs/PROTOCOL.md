@@ -114,7 +114,7 @@ A frame carries `Bc = D · C · b` coded bits `c[0 … Bc − 1]` (§7). Carrier
 
 ### 4.5 Edges (informative)
 
-The reference sender multiplies the first 64 samples of each segment by a rising raised-cosine window, continues each segment for 64 samples after its end (the body continues periodically) with a falling window, and adds that tail to the first samples of the next segment. These 64 samples lie in the next cyclic prefix, so a receiver that places its FFT window as in §11.6 does not see them. They remove clicks between symbols.
+The reference sender multiplies the first 320 samples of each segment by a rising raised-cosine window, continues each segment for 320 samples after its end (the body continues periodically) with a falling window, and adds that tail to the first samples of the next segment: neighbouring symbols cross-fade over 6.7 ms. These samples lie in the first 320 samples of the next cyclic prefix, so a receiver that places its FFT window as in §11.6 does not see them. The cross-fade removes the clicks and the grain of the phase changes between symbols.
 
 ## 5 Header
 
@@ -145,10 +145,10 @@ The amplitudes `a[q]` of each symbol are chosen by the sender. A receiver MUST N
 The preamble and header symbols of the reference sender use the comfort gains
 
 ```
-g(f) = sqrt(1500 / f) · 10^(−dip(f) / 20),     dip(f) = 5 · exp(−(log2(f / 3500))² / (2 · 0.45²))
+g(f) = (1500 / f) · 10^(−dip(f) / 20),     dip(f) = 7 · exp(−(log2(f / 3200))² / (2 · 0.55²))
 ```
 
-at the carrier frequency f: a pink tilt (−3 dB per octave) and a dip of 5 dB around 3.5 kHz, where the ear is most sensitive. A sender SHOULD use these amplitudes for the preamble.
+at the carrier frequency f: a warm tilt (−6 dB per octave) and a dip of 7 dB around 3.2 kHz, where the ear is most sensitive. A sender SHOULD use these amplitudes for the preamble.
 
 ### 6.3 Level (informative)
 
@@ -158,15 +158,21 @@ The reference sender scales each frame to an RMS of 0.25 (full scale 1) and clip
 
 In the plain style the data symbols use the comfort gains, like the preamble.
 
-### 6.5 Data symbols: chime style (informative)
+### 6.5 Data symbols: musical styles (informative)
 
-In the chime style (the reference default) the energy of the data symbols is gathered on the notes of a chord, and one note at a time is lifted above the others. The signal then sounds like a run of chimes over a soft chord, not like noise, and every carrier still carries data. The reference shaping (`src/core/music.js`):
+In the musical styles the energy of the data symbols is gathered on the notes of a chord, and a melody note at a time is lifted above them. The signal then sounds like music rather than noise, and every carrier still carries data. The reference shaping (`src/core/music.js`) has two themes:
 
-- Chord of frame number `f` (counted by the sender from 0): `f mod 4` in A major, I–V–vi–IV: {A, C♯, E}, {E, G♯, B}, {F♯, A, C♯}, {D, F♯, A}.
-- Bed: each carrier gets `max(floor, exp(−d² / (2 · 0.3²)))`, where d is its distance in semitones to the nearest chord note in any octave.
-- Melody: in data symbol s, one chord note between 1.6 and 5 kHz is lifted; the lifted note walks up the chord and down again, one step per symbol (9.4 notes a second). The bed is `bed` dB below the lifted note.
-- The depth depends on the modulation, because the fastest modulation needs strong carriers everywhere: DBPSK, DQPSK and D8PSK floor −10 dB, bed −7 dB; D16PSK floor −7 dB, bed −5 dB.
-- The bed and the floor are multiplied by the comfort gains; the lifted note by the comfort gains with half of their tilt undone (`· (f / 1600)^0.25`), so that its high notes still stand out. Each shape is scaled to the same total power as the comfort gains.
+| | Genie (default) | Chimes |
+|---|---|---|
+| Chords, frame f mod 4 | Am(add9), Fmaj7, C(add9), G6 | A, E, F♯m, D (I–V–vi–IV in A) |
+| Melody notes | A minor pentatonic, 1.5–3.6 kHz | the chord's notes, 1.6–5 kHz |
+| Melody | steps 0 2 4 3 5 4 2 1 through the notes | up the chord and down again |
+| A note lasts | 2 symbols, the second 7 dB softer (4.7 notes a second) | 1 symbol (9.4 notes a second) |
+
+- Bed: each carrier gets `max(floor, exp(−d² / (2 · 0.3²)))`, where d is its distance in semitones to the nearest chord note in any octave, times the comfort gains. The bed is `bed` dB below the lifted note.
+- The lifted note gets the comfort gains with 3/8 of their tilt undone (`· (f / low)^0.375`), so that its higher notes still stand out.
+- Depth by modulation, because the fastest modulation needs strong carriers everywhere: DBPSK, DQPSK and D8PSK floor −10 dB, bed −7 dB; D16PSK floor −7 dB, bed −5 dB, and a quarter of the comfort tilt undone (−4.5 dB per octave).
+- Each shape is scaled to the same total power as the comfort gains.
 
 The cost is signal-to-noise ratio on the quieter carriers (Appendix C.1).
 
@@ -517,7 +523,7 @@ The reference receiver (`src/core/listen.js`, `src/core/phy.js`) works on a stre
 3. **Clock offset.** The phase change of each carrier from P1 to P2 gives the clock offset (a phase slope over frequency). If it is more than 3 ppm, the receiver resamples the frame to the sender's rate and starts again; the offset measured on earlier frames is the first guess. This removes the leakage between carriers that a clock offset causes over an 85 ms window.
 4. **Header.** The products `Y_H[q] · conj(Y_P2[q])` vote for the header bits (sum over the 40 carriers of each bit). The receiver checks the CRC.
 5. **Data symbols.** For each symbol, the differential products `z[q] = Y_s[q] · conj(Y_{s−1}[q])` carry the phase steps. A timing error appears as a phase slope over the carriers. The receiver estimates it twice: blindly (z^M has no data left; the phase step of z^M between carriers 1, 4, 16 and 64 apart, each step unwrapped with the last), and around the predicted timing; it keeps the estimate whose decisions fit better, corrects the symbol, and adapts its prediction (a second-order loop). This follows a hand that moves the phone.
-6. **Soft bits.** For each carrier the receiver measures, over the frame, the mean amplitude A and the variance v of the error from the nearest constellation point, and weights the soft values of that carrier by A / v. Carriers in a notch of the room, under an echo, or quiet in the chime style (§6.5), weigh little. The soft value of a bit is the max-log difference between the best constellation point with the bit 0 and the best with the bit 1.
+6. **Soft bits.** For each carrier the receiver measures, over the frame, the mean amplitude A and the variance v of the error from the nearest constellation point, and weights the soft values of that carrier by A / v. Carriers in a notch of the room, under an echo, or quiet in a musical style (§6.5), weigh little. The soft value of a bit is the max-log difference between the best constellation point with the bit 0 and the best with the bit 1.
 7. **Decoding.** Undo the whitening and the interleaving, Viterbi decoding, byte deinterleaving, Reed–Solomon decoding (errors only), packet CRC.
 8. **Flywheel.** After a frame, the next one is expected FRAME_LEN later (stretched by the clock offset); the matched filter is run there directly, so a frame whose preamble is masked by a noise is still read.
 
@@ -600,32 +606,32 @@ next():    state = state + 0x9E3779B9        32-bit arithmetic
 
 - **OFDM with a long symbol.** Rooms echo. A 21 ms cyclic prefix absorbs the strong early echoes, and an 85 ms body keeps the prefix at 20 % of the time. Simulations of rooms with RT60 up to 0.5 s chose N = 4096 and CP = 1024 over shorter symbols.
 - **Differential detection in time.** No channel estimate, no pilots, any loudspeaker and microphone, any loudness per carrier.
-- **Coded OFDM.** A soft-decision convolutional code over the whole frame, after a random bit interleaver, turns the many weak carriers of a real room (notches, echoes, the quiet carriers of the chime style) into a small loss instead of errors. The short Reed–Solomon code removes the rare error bursts that the Viterbi decoder leaves.
+- **Coded OFDM.** A soft-decision convolutional code over the whole frame, after a random bit interleaver, turns the many weak carriers of a real room (notches, echoes, the quiet carriers of the musical styles) into a small loss instead of errors. The short Reed–Solomon code removes the rare error bursts that the Viterbi decoder leaves.
 - **A preamble that survives echoes.** P | P stays periodic after any echo shorter than CP, so detection does not depend on the room.
 - **Clock offset.** Two devices differ by tens of ppm; over 85 ms that leaks each carrier into its neighbours. The receiver measures the offset and resamples.
 - **One packet size.** T is the same for every modulation and rate, so the sender can change speed during a transfer.
 - **Fountain code.** Every packet is new; a missed frame is replaced by any later frame.
-- **Musical amplitudes.** Data needs phases; the ear hears amplitudes. Giving the amplitudes to music costs a few dB and nothing else.
+- **Musical amplitudes.** Data needs phases; the ear hears amplitudes. Giving the amplitudes to music, and a warm tilt, costs a few dB and nothing else.
 
 ## Appendix C — Measured performance (informative)
 
 ### C.1 Thresholds
 
-Lowest signal-to-noise ratio (pink noise, in the band) at which a speed delivers 95 % of its packets, simulated with a clock offset and without a room (`test/thresholds.js`, chime style). "Receiver" is the SNR that the reference receiver measures on the header at that point.
+Lowest signal-to-noise ratio (pink noise, in the band) at which a speed delivers 95 % of its packets, simulated with a clock offset and without a room (`test/thresholds.js`, genie style). "Receiver" is the SNR that the reference receiver measures on the header at that point.
 
 | Speed | Payload | Channel SNR | Receiver measures |
 |---|---|---|---|
-| Robust (DBPSK 1/2) | 251 B/s | 9 dB | 3.3 dB |
-| Normal (DQPSK 2/3) | 670 B/s | 12 dB | 6.5 dB |
-| Fast (D8PSK 2/3) | 1089 B/s | 15 dB | 9.5 dB |
-| Fastest (D16PSK 3/4) | 1676 B/s | 19.5 dB | 14.4 dB |
-| Max (D16PSK 5/6) | 1843 B/s | 21 dB | 15.8 dB |
+| Robust (DBPSK 1/2) | 251 B/s | 9 dB | 3.1 dB |
+| Normal (DQPSK 2/3) | 670 B/s | 13.5 dB | 7.1 dB |
+| Fast (D8PSK 2/3) | 1089 B/s | 16.5 dB | 10.1 dB |
+| Fastest (D16PSK 3/4) | 1676 B/s | 19.5 dB | 13.7 dB |
+| Max (D16PSK 5/6) | 1843 B/s | 21 dB | 15.1 dB |
 
-The plain style needs up to 3 dB less (Normal 10.5 dB, Fast 12 dB, Fastest and Max 19.5 dB at the 1.5 dB steps of the test). In reverberant rooms it also goes further: with RT60 0.3 s and a direct-to-reverberant ratio of 6 dB, the reference receiver decodes D8PSK in the plain style and DQPSK in the chime style.
+The plain style needs up to 3 dB less (measured with the earlier −3 dB per octave comfort gains: Normal 10.5 dB, Fast 12 dB, Fastest and Max 19.5 dB, at the 1.5 dB steps of the test). In reverberant rooms it also goes further: with RT60 0.3 s and a direct-to-reverberant ratio of 6 dB, the reference receiver decodes D8PSK in the plain style and DQPSK in the genie style.
 
 ### C.2 Over the air
 
-A laptop, its own loudspeaker to its own microphone (`test/air.js`, `test/air-file.js`), quiet room, chime style: all five speeds delivered every packet at a measured SNR of 22–25 dB; a 50 000-byte random file at Max arrived after 14 frames, 28 s (1.79 KB/s), with all 308 packets correct. With speech and typing nearby (measured SNR 8–21 dB), Robust, Normal and Fast still delivered every packet. The web sender (Chromium) to the same microphone delivered a message in its first frame at 22 dB.
+A laptop, its own loudspeaker to its own microphone (`test/air.js`, `test/air-file.js`), quiet room, chime style with the earlier comfort gains (−3 dB per octave, 1.3 ms edges): all five speeds delivered every packet at a measured SNR of 22–25 dB; a 50 000-byte random file at Max arrived after 14 frames, 28 s (1.79 KB/s), with all 308 packets correct. With speech and typing nearby (measured SNR 8–21 dB), Robust, Normal and Fast still delivered every packet. The web sender (Chromium) to the same microphone delivered a message in its first frame at 22 dB.
 
 ### C.3 Fountain overhead
 

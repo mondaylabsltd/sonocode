@@ -2,35 +2,64 @@
 //
 // Every carrier keeps carrying data; only its loudness changes, so the speed is the same as
 // with a flat spectrum. The energy is gathered on the notes of a chord in every octave of the
-// band (a soft chord bed), and in each data symbol one note of the chord, in one octave, is
-// lifted well above the bed. Symbol after symbol the lifted note walks up and down the chord:
-// a run of chimes, about nine notes a second, over a chord that changes every frame
-// (I–V–vi–IV in A major). The receiver measures the strength of every carrier in every frame
-// and weights its soft bits, so the quieter carriers cost some signal-to-noise ratio and
-// nothing else.
+// band (the bed), and a melody note is lifted above it. The receiver measures the strength of
+// every carrier in every frame and weights its soft bits, so the quieter carriers cost some
+// signal-to-noise ratio and nothing else.
+//
+// Themes:
+//   genie  — warm and a little mysterious: a dreamy minor progression of four-note chords
+//            (Am(add9) – Fmaj7 – C(add9) – G6), a slow pentatonic melody low in the band, each
+//            note ringing for two symbols and fading like a bell (4.7 notes a second).
+//   chimes — bright: A major I–V–vi–IV, a quick run of chime notes (9.4 a second).
 
 import { C, K0, N, FS, GAINS, comfortGain } from './phy.js';
 
 const A4 = 440;
-// pitch classes in semitones above A
-const CHORDS = [
-  [0, 4, 7], // A major (I)
-  [7, 11, 14], // E major (V)
-  [9, 12, 16], // F# minor (vi)
-  [5, 9, 12], // D major (IV)
-];
 const WIDTH = 0.3; // semitones: width of a note (Gaussian sigma)
+
+export const THEMES = {
+  genie: {
+    // pitch classes in semitones above A
+    chords: [
+      [0, 3, 7, 2], // Am(add9): A C E B
+      [8, 0, 3, 7], // Fmaj7: F A C E
+      [3, 7, 10, 2], // C(add9): C E G D
+      [10, 2, 5, 7], // G6: G B D E
+    ],
+    scale: [0, 3, 5, 7, 10], // A minor pentatonic: A C D E G
+    low: 1500, // Hz: register of the melody
+    high: 3600,
+    hold: 2, // symbols a melody note lasts
+    decayDb: -7, // the note's level in its second symbol
+    // the melody steps through the pentatonic notes of the register (indices, low to high)
+    pattern: [0, 2, 4, 3, 5, 4, 2, 1],
+  },
+  chimes: {
+    chords: [
+      [0, 4, 7], // A major (I)
+      [7, 11, 14], // E major (V)
+      [9, 12, 16], // F# minor (vi)
+      [5, 9, 12], // D major (IV)
+    ],
+    scale: null, // the melody walks the chord's own notes
+    low: 1600,
+    high: 5000,
+    hold: 1,
+    decayDb: 0,
+    pattern: null, // up the chord, then down
+  },
+};
+
 // How musical: the carriers between the notes (floor, relative to a bed note) and the chord bed
-// (relative to the lifted note). The faster modulations need every carrier strong, so they get
+// (relative to the lifted note). The fastest modulation needs every carrier strong, so it gets
 // a gentler shape (test/phy-sim.js, scenarios close and desk).
+// `brighten` undoes part of the comfort tilt: the fastest modulation needs its high carriers.
 const DEPTHS = [
-  { floor: -10, bed: -7 }, // DBPSK, DQPSK, D8PSK
-  { floor: -7, bed: -5 }, // D16PSK
+  { floor: -10, bed: -7, brighten: 0 }, // DBPSK, DQPSK, D8PSK
+  { floor: -7, bed: -5, brighten: 0.25 }, // D16PSK: -4.5 dB per octave instead of -6
 ];
 /** Depth of the shaping for a modulation (bits per carrier 1..4). */
 export const depthFor = (mod) => (mod === 4 ? 1 : 0);
-const MELODY_LOW = 1600; // Hz: the register of the lifted notes
-const MELODY_HIGH = 5000;
 
 function semis(f) {
   return 12 * Math.log2(f / A4);
@@ -41,31 +70,30 @@ function noteDistance(s, pc) {
   return Math.min(d, 12 - d);
 }
 
-// the chord's notes in the melody register, low to high (semitones from A4)
-function melodyNotes(chord) {
+// notes (semitones from A4) of the given pitch classes between low and high Hz
+function notesIn(pcs, low, high) {
   const out = [];
-  for (let s = Math.ceil(semis(MELODY_LOW)); s <= semis(MELODY_HIGH); s++)
-    if (CHORDS[chord].some((pc) => noteDistance(s, pc) === 0)) out.push(s);
+  for (let s = Math.ceil(semis(low)); s <= semis(high); s++) if (pcs.some((pc) => noteDistance(s, pc) === 0)) out.push(s);
   return out;
 }
-const MELODY = CHORDS.map((_, c) => melodyNotes(c));
 
 const cache = new Map();
 
 /**
- * Amplitude of each carrier for chord `chord` (0..3) with the melody note `note` (an index
- * into the chord's melody notes, or -1 for none) lifted, at depth `depth` (0..2). The power
- * over the carriers is the same as with the plain comfort gains.
+ * Amplitude of each carrier for theme `theme`, chord `chord`, with the note `lifted` (semitones
+ * from A4, or null for none) at level `liftDb`, at depth `depth`. The power over the carriers is
+ * the same as with the plain comfort gains.
  */
-export function musicGains(chord, note, depth = 0) {
-  const key = (depth * 4 + chord) * 64 + note + 1;
+export function musicGains(theme, chord, lifted, liftDb = 0, depth = 0) {
+  const key = `${theme}:${chord}:${lifted}:${liftDb}:${depth}`;
   let g = cache.get(key);
   if (g) return g;
+  const T = THEMES[theme];
   g = new Float64Array(C);
-  const tones = CHORDS[chord];
-  const bed = note < 0 ? 1 : 10 ** (DEPTHS[depth].bed / 20);
+  const tones = T.chords[chord];
+  const bed = lifted == null ? 1 : 10 ** (DEPTHS[depth].bed / 20);
   const floor = 10 ** (DEPTHS[depth].floor / 20);
-  const lifted = note < 0 ? null : MELODY[chord][note];
+  const lift = 10 ** (liftDb / 20);
   let plain = 0;
   let shaped = 0;
   for (let q = 0; q < C; q++) {
@@ -76,16 +104,16 @@ export function musicGains(chord, note, depth = 0) {
       const d = noteDistance(s, pc);
       v = Math.max(v, Math.exp(-(d * d) / (2 * WIDTH * WIDTH)));
     }
-    const base = comfortGain(f);
+    const base = comfortGain(f) * (f / 1500) ** DEPTHS[depth].brighten;
     let amp = base * bed * Math.max(floor, v);
     if (lifted != null) {
       // the melody keeps the dip of the comfort gains and half of their tilt, so that its high
       // notes still stand out above the bed
       const d = s - lifted;
-      amp = Math.max(amp, base * (f / MELODY_LOW) ** 0.25 * Math.exp(-(d * d) / (2 * WIDTH * WIDTH)));
+      amp = Math.max(amp, lift * base * (f / T.low) ** 0.375 * Math.exp(-(d * d) / (2 * WIDTH * WIDTH)));
     }
     g[q] = amp;
-    plain += base * base;
+    plain += comfortGain(f) ** 2;
     shaped += g[q] * g[q];
   }
   const k = Math.sqrt(plain / shaped);
@@ -97,18 +125,29 @@ export function musicGains(chord, note, depth = 0) {
 /**
  * Gains of the preamble and header symbols: the plain comfort gains. (A shaped preamble leaves
  * its quiet carriers to the echoes of the loud ones, and the receiver's first measurements,
- * clock offset and header, suffer.) It sounds as a short breath before each phrase of chimes.
+ * clock offset and header, suffer.) It sounds as a short breath before each phrase.
  */
 export const PREAMBLE_GAINS = GAINS;
 
-/**
- * Gains of data symbol `s` of the frame numbered `frame`, modulation `mod`: the melody walks up
- * the chord, then down.
- */
-export function dataGains(frame, s, mod = 1) {
-  const chord = frame % CHORDS.length;
-  const n = MELODY[chord].length;
-  const period = 2 * (n - 1);
-  const i = s % period;
-  return musicGains(chord, i < n ? i : period - i, depthFor(mod));
+const melodies = new Map();
+function melody(theme, chord) {
+  const key = `${theme}:${chord}`;
+  let m = melodies.get(key);
+  if (m) return m;
+  const T = THEMES[theme];
+  const notes = notesIn(T.scale || T.chords[chord], T.low, T.high);
+  if (T.pattern) m = T.pattern.map((i) => notes[Math.min(i, notes.length - 1)]);
+  else m = [...notes, ...notes.slice(1, -1).reverse()]; // up the chord, then down
+  melodies.set(key, m);
+  return m;
+}
+
+/** Gains of data symbol `s` of the frame numbered `frame`, modulation `mod`, theme `theme`. */
+export function dataGains(frame, s, mod = 1, theme = 'genie') {
+  const T = THEMES[theme];
+  const chord = frame % T.chords.length;
+  const m = melody(theme, chord);
+  const step = Math.floor(s / T.hold);
+  const within = s % T.hold;
+  return musicGains(theme, chord, m[step % m.length], within ? T.decayDb : 0, depthFor(mod));
 }

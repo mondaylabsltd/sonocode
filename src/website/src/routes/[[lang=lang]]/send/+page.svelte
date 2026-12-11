@@ -23,7 +23,7 @@
 	const source = $derived(tx ? tx.prefs.source : 'file');
 	const speed = $derived<Speed>(tx ? tx.prefs.speed : 'fast');
 	const volume = $derived(tx ? tx.prefs.volume : 0.9);
-	const style = $derived(tx ? tx.prefs.style : 'music');
+	const style = $derived(tx ? tx.prefs.style : 'genie');
 	const textBytes = $derived(new TextEncoder().encode(text).length);
 	const speedName = (s: Speed) => t(`speed${s[0].toUpperCase()}${s.slice(1)}` as Key);
 	const rateOf = (s: Speed) => payloadRate(SPEEDS[s].mod, SPEEDS[s].rate);
@@ -244,16 +244,11 @@
 			<span>{t('sound')}</span>
 			<div class="row">
 				<div class="seg" role="group" aria-label={t('sound')}>
-					<button
-						type="button"
-						aria-pressed={style === 'music'}
-						onclick={() => tx?.setStyle('music')}>{t('styleMusic')}</button
-					>
-					<button
-						type="button"
-						aria-pressed={style === 'plain'}
-						onclick={() => tx?.setStyle('plain')}>{t('stylePlain')}</button
-					>
+					{#each [['genie', 'styleGenie'], ['chimes', 'styleMusic'], ['plain', 'stylePlain']] as const as [v, k] (v)}
+						<button type="button" aria-pressed={style === v} onclick={() => tx?.setStyle(v)}
+							>{t(k)}</button
+						>
+					{/each}
 				</div>
 				<span class="tip">{t('styleTip')}</span>
 			</div>

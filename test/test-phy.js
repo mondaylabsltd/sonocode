@@ -7,17 +7,17 @@ import { MODS } from '../src/core/phy.js';
 import { RATES } from '../src/core/codec.js';
 
 const CASES = [
-  ['clean', 'music', [1, 2, 3, 4], 3, 1],
-  ['snr15', 'music', [1, 2], 1, 0.95],
-  ['snr20', 'music', [3], 1, 1],
-  ['ppm-300', 'music', [1, 2, 3], 1, 1],
+  ['clean', 'genie', [1, 2, 3, 4], 3, 1],
+  ['snr15', 'genie', [1, 2], 1, 0.95],
+  ['snr20', 'genie', [3], 1, 1],
+  ['ppm-300', 'genie', [1, 2, 3], 1, 1],
   ['ppm150', 'plain', [4], 2, 1],
-  ['room 0.3s drr6', 'music', [1, 2], 1, 0.95],
+  ['room 0.3s drr6', 'genie', [1, 2], 1, 0.95],
   ['room 0.3s drr6', 'plain', [3], 0, 0.95],
-  ['measured room', 'music', [1, 2, 3], 1, 1],
-  ['close', 'music', [3, 4], 2, 1],
-  ['desk', 'music', [4], 3, 0.95],
-  ['bursts', 'music', [1], 0, 0.3],
+  ['measured room', 'genie', [1, 2, 3], 1, 1],
+  ['close', 'genie', [3, 4], 2, 0.95],
+  ['desk', 'genie', [4], 3, 0.95],
+  ['bursts', 'genie', [1], 0, 0.3],
 ];
 
 let failures = 0;

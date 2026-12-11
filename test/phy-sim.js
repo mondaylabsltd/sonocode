@@ -13,7 +13,7 @@ import { GAINS } from '../src/core/phy.js';
 // speaker -> room -> microphone of a laptop, measured with test/rir.js (first 180 ms)
 const measured = Float64Array.from(JSON.parse(readFileSync(new URL('./data/rir-laptop.json', import.meta.url), 'utf8')));
 
-export function makeSignal({ mod = 2, rate = 0, frames = 6, seed = 1, level = 0.25, style = process.env.STYLE || 'music' } = {}) {
+export function makeSignal({ mod = 2, rate = 0, frames = 6, seed = 1, level = 0.25, style = process.env.STYLE || 'genie' } = {}) {
   const r = new Rng(seed);
   const { m, k } = frameLayout(mod, rate);
   const sent = [];
@@ -26,7 +26,7 @@ export function makeSignal({ mod = 2, rate = 0, frames = 6, seed = 1, level = 0.
       msgs.push(sealPacket(msg));
     }
     sent.push(msgs);
-    const shape = { pre: PREAMBLE_GAINS, data: style === 'plain' ? () => GAINS : (sym) => dataGains(f, sym, mod) };
+    const shape = { pre: PREAMBLE_GAINS, data: style === 'plain' ? () => GAINS : (sym) => dataGains(f, sym, mod, style === 'chimes' ? 'chimes' : 'genie') };
     const s = modulateFrame({ mod, rate }, encodeFrame(mod, rate, msgs), level, shape);
     for (let i = 0; i < s.length; i++) out[f * FRAME_LEN + i] += s[i];
   }

@@ -93,9 +93,10 @@ export function payloadRate(mod, rate) {
 export class Sender {
   /**
    * @param {{ payload: Uint8Array, meta: object }} prepared  from preparePayload()
-   * @param {{ mod?: number, rate?: number, tid?: number, level?: number, style?: 'music' | 'plain' }} [options]
+   * @param {{ mod?: number, rate?: number, tid?: number, level?: number, style?: 'genie' | 'chimes' | 'plain' }} [options]
+   *   style: the sound (music.js); the receiver does not depend on it
    */
-  constructor(prepared, { mod = 2, rate = 1, tid, level = 0.25, style = 'music' } = {}) {
+  constructor(prepared, { mod = 2, rate = 1, tid, level = 0.25, style = 'genie' } = {}) {
     this.style = style;
     this.payload = prepared.payload;
     this.meta = prepared.meta;
@@ -169,7 +170,7 @@ export class Sender {
     const shape =
       this.style === 'plain'
         ? { pre: PREAMBLE_GAINS, data: () => GAINS }
-        : { pre: PREAMBLE_GAINS, data: (s) => dataGains(frame, s, this.mod) };
+        : { pre: PREAMBLE_GAINS, data: (s) => dataGains(frame, s, this.mod, this.style === 'chimes' ? 'chimes' : 'genie') };
     return modulateFrame({ mod: this.mod, rate: this.rate }, bits, this.level, shape);
   }
 

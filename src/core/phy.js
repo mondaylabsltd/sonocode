@@ -19,7 +19,7 @@ export const NS = N + CP; // samples per symbol
 export const K0 = (1500 * N) / FS; // first carrier: 1500 Hz
 export const C = (7500 * N) / FS; // carriers: 1500 Hz .. 9000 Hz (640 at N 4096)
 export const D = Number(ENV.SONO_D || 16); // data symbols per frame
-export const RAMP = 64; // raised-cosine edge of every symbol, overlapping the next symbol's CP
+export const RAMP = 320; // raised-cosine cross-fade between symbols (6.7 ms), inside the next symbol's CP
 export const PRE_LEN = CP + 2 * N; // preamble: CP + P + P
 export const FRAME_LEN = PRE_LEN + (1 + D) * NS; // 96256 samples, 2.005 s
 export const BACKOFF = Number(ENV.SONO_BO || CP / 2); // receiver: the FFT window starts this many samples before the nominal body
@@ -38,13 +38,13 @@ export function frameBits(mod) {
 }
 
 // ---- comfort shaping (sender side only; the receiver does not depend on it) ----------
-// Amplitude per carrier: a pink tilt (-3 dB per octave from 1.5 kHz) and a 5 dB dip around
-// 3.5 kHz, where the ear is most sensitive. The signal sounds like soft rushing water
-// rather than a hiss. Differential detection is blind to a fixed gain per carrier.
+// Amplitude per carrier: a warm tilt (-6 dB per octave from 1.5 kHz) and a 7 dB dip around
+// 3.2 kHz, where the ear is most sensitive. Differential detection is blind to a fixed gain
+// per carrier.
 export function comfortGain(f) {
-  const tilt = Math.sqrt(1500 / f);
-  const o = Math.log2(f / 3500);
-  const dipDb = 5 * Math.exp(-(o * o) / (2 * 0.45 * 0.45));
+  const tilt = 1500 / f;
+  const o = Math.log2(f / 3200);
+  const dipDb = 7 * Math.exp(-(o * o) / (2 * 0.55 * 0.55));
   return tilt * 10 ** (-dipDb / 20);
 }
 

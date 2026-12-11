@@ -6,7 +6,7 @@ Send files with sound. The sender plays a file through a loudspeaker; the receiv
 
 ## What it sounds like
 
-Not like a modem. Every one of the 640 carriers carries data, but their loudness is shaped into music: a quick run of chime notes (about nine a second) over a soft chord that changes every two seconds (I–V–vi–IV). Nothing above 9 kHz, a dip where the ear is most sensitive, and fades at start and stop. A "Plain" style (soft noise) reaches a little farther. The home page plays a sample made by the real encoder.
+Not like a modem. Every one of the 640 carriers carries data, but their loudness is shaped into music. The default **Genie** theme plays a slow, bell-like pentatonic melody (about five notes a second, low in the band) over warm, dreamy chords that change every two seconds: Am(add9), Fmaj7, C(add9), G6. The spectrum falls 6 dB per octave, dips where the ear is most sensitive, and stops at 9 kHz; neighbouring symbols cross-fade, and playback fades in and out. **Chimes** is brighter (a quick major arpeggio); **Plain** is soft noise and reaches a little farther. The receiver does not care which: themes are the sender's choice. Samples are in [`samples/`](samples); the home page plays one made by the real encoder.
 
 ## Speeds
 
@@ -48,7 +48,7 @@ The protocol library is [`src/core`](src/core): plain ES modules, no dependencie
 import { Sender, AudioReceiver, preparePayload, SPEEDS } from './src/core/transfer.js';
 
 // sender: 48 kHz mono samples, one frame (2 s) at a time, forever
-const tx = new Sender(await preparePayload(bytes, 'notes.txt'), { ...SPEEDS.fast, style: 'music' });
+const tx = new Sender(await preparePayload(bytes, 'notes.txt'), { ...SPEEDS.fast, style: 'genie' });
 const chunk = tx.nextChunk(); // Float32Array, play them back to back
 
 // receiver: feed 48 kHz microphone samples in any block size
@@ -67,7 +67,7 @@ src/core/                        JavaScript reference implementation
   phy.js                           OFDM frames: modulation, demodulation, timing and clock tracking
   listen.js                        detection (Schmidl–Cox + matched filter), flywheel, resampling
   codec.js, conv.js, rs.js         frame layout, convolutional code + Viterbi, Reed–Solomon
-  music.js                         the chime shaping of the carriers
+  music.js                         the musical themes of the carriers (genie, chimes)
   packet.js, fountain.js, transfer.js   packets, descriptor, fountain code, sender and receiver
 src/website/                     the web app (SvelteKit, Cloudflare): home, send, receive, en + zh
 test/                            vectors, transfer and PHY tests, acoustic channel simulator,
