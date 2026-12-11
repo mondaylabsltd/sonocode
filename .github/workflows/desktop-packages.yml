@@ -48,12 +48,12 @@ jobs:
       - name: Package
         run: |
           version=$(awk -F'"' '/^\[package\]/ {p = 1; next} /^\[/ {p = 0} p && /^version[[:space:]]*=/ {print $2; exit}' src/desktop/Cargo.toml)
-          name="LumenCode-$version-linux-${{ matrix.arch }}"
+          name="SonoCode-$version-linux-${{ matrix.arch }}"
           mkdir -p "$name"
-          cp src/desktop/target/release/lumen "$name/"
-          strip "$name/lumen"
-          cp src/desktop/packaging/linux/ltd.mondaylabs.lumencode.desktop "$name/"
-          python3 src/tools/icon.py 256 "$name/ltd.mondaylabs.lumencode.png"
+          cp src/desktop/target/release/sonocode "$name/"
+          strip "$name/sonocode"
+          cp src/desktop/packaging/linux/ltd.mondaylabs.sonocode.desktop "$name/"
+          python3 src/desktop/scripts/icon.py 256 "$name/ltd.mondaylabs.sonocode.png" --full
           cp LICENSE "$name/"
           cp src/desktop/packaging/linux/README.txt "$name/"
           tar -czf "$name.tar.gz" "$name"
@@ -80,9 +80,9 @@ jobs:
         shell: pwsh
         run: |
           $version = (Select-String -Path src/desktop/Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
-          $name = "LumenCode-$version-windows-x86_64"
+          $name = "SonoCode-$version-windows-x86_64"
           New-Item -ItemType Directory -Path $name | Out-Null
-          Copy-Item src/desktop/target/release/lumen.exe "$name/Lumen Code.exe"
+          Copy-Item src/desktop/target/release/sonocode.exe "$name/SonoCode.exe"
           Copy-Item LICENSE "$name/LICENSE.txt"
           Compress-Archive -Path $name -DestinationPath "$name.zip"
           Get-Item "$name.zip"

@@ -1,5 +1,5 @@
 //! Records the version for the screens: the last commit that changed anything outside dist/
-//! (the same rule as the web build, src/tools/build.js), its date, and whether the sources had
+//! (the same rule as the website build), its date, and whether the sources had
 //! uncommitted changes. Outside a git checkout the version is "unknown".
 use std::process::Command;
 

@@ -52,7 +52,7 @@ jobs:
           fi
           declared=$(awk -F'"' '/^\[package\]/ {p = 1; next} /^\[/ {p = 0} p && /^version[[:space:]]*=/ {print $2; exit}' src/desktop/Cargo.toml)
           if [ "$declared" != "$version" ]; then
-            echo "::error::src/desktop/Cargo.toml says $declared, the branch says $version. Bump the version (and Cargo.lock: cargo update -p lumen-desktop) on the branch."
+            echo "::error::src/desktop/Cargo.toml says $declared, the branch says $version. Bump the version (and Cargo.lock: cargo update -p sonocode-desktop) on the branch."
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
@@ -124,7 +124,7 @@ jobs:
             # --target creates the tag at exactly this commit
             gh release create "$TAG" packages/* \
               --target "$GITHUB_SHA" \
-              --title "Lumen Code $VERSION" \
+              --title "SonoCode $VERSION" \
               --notes-file "$RUNNER_TEMP/notes.md" \
               --generate-notes \
               "${pre[@]}"
