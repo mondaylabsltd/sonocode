@@ -4,7 +4,7 @@ import type { ParamMatcher } from '@sveltejs/kit/params';
 const lang: ParamMatcher<'zh'> = {
 	'~standard': {
 		version: 1,
-		vendor: 'lumen-code',
+		vendor: 'sonocode',
 		validate: (value) =>
 			value === 'zh' ? { value: 'zh' } : { issues: [{ message: 'not a language' }] }
 	}

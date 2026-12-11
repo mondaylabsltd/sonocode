@@ -1,4 +1,2 @@
-<!-- The Lumen Code mark: nine cells -->
-<span class="mark" aria-hidden="true"
-	><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span
->
+<!-- The SonoCode mark: three bars of sound -->
+<span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>

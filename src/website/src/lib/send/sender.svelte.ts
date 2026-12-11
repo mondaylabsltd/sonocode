@@ -1,42 +1,32 @@
-// The sender: a file or a text becomes frames of the code, drawn on a canvas at a steady rate.
-import { tick } from 'svelte';
+// The sender: a file or a text becomes a stream of SonoCode frames, played without a gap until
+// it is stopped. Every frame carries new fountain-coded packets, so a receiver can start
+// listening at any moment and loses nothing by missing a frame.
 import {
 	Sender,
-	Renderer,
 	preparePayload,
-	loadWasm,
-	WasmSender,
-	MIN_DIM,
-	MAX_DIM,
-	MODES,
-	wasmUrl
+	payloadRate,
+	SPEEDS,
+	SAMPLE_RATE,
+	FRAME_LEN,
+	RateConverter,
+	type Speed
 } from '#lib/protocol';
 
-const QUIET = 2;
-// The code fills the screen in its own shape; beyond this aspect ratio (ultra-wide monitors)
-// a camera would see the code too thin, so the rest stays empty.
-const MAX_ASPECT = 2.4;
-const DENSITY = { low: 0.72, auto: 1, high: 1.3, max: 1.65 } as const;
-// Text messages travel as a UTF-8 file with this name; receivers show them as text.
 export const TEXT_NAME = 'message.txt';
+const AHEAD = 2.2; // seconds of sound scheduled ahead
+const FADE = 0.08; // seconds of fade at start, stop and pause
 
-export type Density = keyof typeof DENSITY;
-/** The protocol's own limit: the frame number has 8 bits and names a frame for one second. */
-export const FPS_CEILING = 240;
-
-export type Engine = 'js' | 'wasm';
+export type Style = 'music' | 'plain';
 export interface Prefs {
-	density: Density;
-	mode: number;
-	ecc: number;
-	fps: number;
-	engine: Engine;
+	speed: Speed;
+	volume: number; // 0..1
 	source: 'file' | 'text';
+	style: Style; // music: chimes over a chord; plain: soft noise, a few dB more range
 }
 
-const PREFS_KEY = 'lumen.send.v2';
+const PREFS_KEY = 'sono.send.v1';
 function loadPrefs(): Prefs {
-	const d: Prefs = { density: 'auto', mode: 1, ecc: 1, fps: 12, engine: 'js', source: 'file' };
+	const d: Prefs = { speed: 'fast', volume: 0.9, source: 'file', style: 'music' };
 	try {
 		return { ...d, ...JSON.parse(localStorage.getItem(PREFS_KEY) || '{}') };
 	} catch {
@@ -44,395 +34,216 @@ function loadPrefs(): Prefs {
 	}
 }
 
-// ---------- geometry: how many cells the screen should carry
-function mmPerCssPx() {
-	const coarse = matchMedia('(pointer: coarse)').matches;
-	const minScreen = Math.min(screen.width, screen.height);
-	if (coarse && minScreen < 520) return 0.165; // phone
-	if (coarse) return 0.2; // tablet
-	return 0.25; // laptop / desktop
-}
-
-// The code box fills the area it is given (any orientation): the more cells, the more data per
-// frame. The receiver turns its phone to match a landscape code. The area is the space above the
-// control bar (and the settings, when open): nothing may cover the code, not even a corner.
-function computeGeometry(density: Density, areaW: number, areaH: number) {
-	const dpr = window.devicePixelRatio || 1;
-	const pad = 6;
-	const cssW = Math.max(100, areaW - 2 * pad);
-	const cssH = Math.max(100, areaH - 2 * pad);
-	const boxW = Math.min(cssW, cssH * MAX_ASPECT);
-	const boxH = Math.min(cssH, cssW * MAX_ASPECT);
-	const devW = Math.floor(boxW * dpr);
-	const devH = Math.floor(boxH * dpr);
-	const shortMm = Math.min(boxW, boxH) * mmPerCssPx();
-	// base: ~0.75 mm per cell, clamped to what a 1080p camera can resolve across its short side
-	const base = Math.max(52, Math.min(150, Math.round(shortMm / 0.75)));
-	const target = Math.round(base * DENSITY[density]);
-	const shortDev = Math.min(devW, devH);
-	let s = Math.max(3, Math.round(shortDev / (target + 2 * QUIET)));
-	let X = 0;
-	let Y = 0;
-	const fit = () => {
-		X = Math.floor(devW / s) - 2 * QUIET;
-		Y = Math.floor(devH / s) - 2 * QUIET;
-		if (X > Y * MAX_ASPECT) X = Math.floor(Y * MAX_ASPECT);
-		if (Y > X * MAX_ASPECT) Y = Math.floor(X * MAX_ASPECT);
-	};
-	fit();
-	// stay inside format limits
-	while ((X > MAX_DIM || Y > MAX_DIM) && s < 64) {
-		s++;
-		fit();
-	}
-	while ((X < MIN_DIM || Y < MIN_DIM) && s > 2) {
-		s--;
-		fit();
-	}
-	X = Math.max(MIN_DIM, Math.min(MAX_DIM, X));
-	Y = Math.max(MIN_DIM, Math.min(MAX_DIM, Y));
-	return { s, X, Y, dpr };
-}
-
-export interface SendStats {
-	rate: number;
-	perFrame: number;
-	pass: number;
-	X: number;
-	Y: number;
-	bpc: number;
-}
-
-function flashOk(): boolean {
-	try {
-		return localStorage.getItem('lumen.flashOk') === '1';
-	} catch {
-		return false;
-	}
-}
-
 export class SendController {
-	// ---------- what the page shows
-	prefs = $state<Prefs>({
-		density: 'auto',
-		mode: 1,
-		ecc: 1,
-		fps: 12,
-		engine: 'js',
-		source: 'file'
-	});
-	sending = $state(false); // a file or text is on screen
+	prefs = $state<Prefs>({ speed: 'fast', volume: 0.9, source: 'file', style: 'music' });
+	sending = $state(false); // a transfer is loaded (playing or paused)
+	playing = $state(false);
 	preparing = $state(false);
-	playing = $state(true);
-	label = $state(''); // file name, or the start of the text
+	label = $state('');
 	isText = $state(false);
-	size = $state(0);
-	stats = $state<SendStats | null>(null);
-	buildMs = $state(0); // mean encode time per frame of the current engine
-	// Settings open above the bar; the code shrinks to the space left (closed: the largest code).
-	settingsOpen = $state(false);
-	// The first code waits, paused, until the photosensitivity warning is acknowledged.
-	flashAsk = $state(false);
+	size = $state(0); // file bytes
+	payload = $state(0); // bytes on the air (after compression)
+	packets = $state(0); // packets needed (K)
+	seconds = $state(0); // sound played
+	error = $state('');
 
-	// ---------- engine and drawing
-	// eslint-disable-next-line @typescript-eslint/no-explicit-any
-	private sender: any = null;
-	// eslint-disable-next-line @typescript-eslint/no-explicit-any
-	private renderer: any = null;
-	// eslint-disable-next-line @typescript-eslint/no-explicit-any
-	private prepared: any = null;
-	private canvas: HTMLCanvasElement | null = null;
-	private ctx: CanvasRenderingContext2D | null = null;
-	// Per frame only a tiny 1-pixel-per-cell image changes; the GPU scales it up and draws the
-	// static rounded mask on top. No per-pixel JavaScript work at screen resolution.
-	private cellCanvas: HTMLCanvasElement | null = null;
-	private cellCtx: CanvasRenderingContext2D | null = null;
-	private maskCanvas: HTMLCanvasElement | null = null;
-	private cellImage: ImageData | null = null;
-	private pending = false;
-	private buildTimes: number[] = [];
-	private tickTimer = 0;
-	private nextFlipAt = 0;
-	private geoKey = ''; // the geometry the canvas was last set up for
-	private wakeLock: WakeLockSentinel | null = null;
-	shownFrames = 0;
-	/** The fastest this screen can play: its refresh rate, measured (60 until then). */
-	fpsMax = $state(60);
-
-	// How fast the screen refreshes, from the gaps between 40 animation frames (the median: a
-	// late frame does not count). Nothing else caps the rate but the protocol's own limit.
-	private measureRefresh() {
-		const gaps: number[] = [];
-		let last = 0;
-		const step = (ts: number) => {
-			if (last) gaps.push(ts - last);
-			last = ts;
-			if (gaps.length < 40) return requestAnimationFrame(step);
-			gaps.sort((a, b) => a - b);
-			const hz = 1000 / Math.max(1, gaps[20]);
-			if (hz < 40) return; // a tab in the background is throttled: not the screen's rate
-			const known = [48, 50, 60, 72, 75, 90, 100, 120, 144, 165, 180, 200, 240].find(
-				(r) => Math.abs(hz - r) <= 0.03 * r
-			);
-			this.fpsMax = Math.min(FPS_CEILING, known ?? Math.round(hz));
-		};
-		requestAnimationFrame(step);
-	}
+	analyser: AnalyserNode | null = null;
+	private ctx: AudioContext | null = null;
+	private gain: GainNode | null = null;
+	private sender: InstanceType<typeof Sender> | null = null;
+	private conv: InstanceType<typeof RateConverter> | null = null;
+	private nextTime = 0;
+	private timer = 0;
+	private sources: AudioBufferSourceNode[] = [];
+	private wake: WakeLockSentinel | null = null;
+	private playedFrom = 0;
+	private playedBefore = 0;
 
 	constructor() {
 		this.prefs = loadPrefs();
-		this.measureRefresh();
-		const e = new URLSearchParams(location.search).get('engine');
-		if (e) this.prefs.engine = e === 'wasm' ? 'wasm' : 'js';
 	}
 
-	savePrefs() {
+	private save() {
 		try {
 			localStorage.setItem(PREFS_KEY, JSON.stringify(this.prefs));
 		} catch {
-			/* ignore */
+			/* private mode */
 		}
 	}
 
-	attach(canvas: HTMLCanvasElement) {
-		this.canvas = canvas;
-		this.ctx = canvas.getContext('2d', { alpha: false });
-		this.cellCanvas = document.createElement('canvas');
-		this.cellCtx = this.cellCanvas.getContext('2d', { alpha: false });
-		this.maskCanvas = document.createElement('canvas');
+	/** Payload rate of the chosen speed, bytes per second. */
+	get bytesPerSecond() {
+		const s = SPEEDS[this.prefs.speed];
+		return payloadRate(s.mod, s.rate);
 	}
 
-	// The code's area: the canvas's parent, laid out above the bar. Before the first layout
-	// (hidden, zero size) the window is the best guess; the resize that follows corrects it.
-	private geometry() {
-		const area = this.canvas?.parentElement;
-		const w = area?.clientWidth || window.innerWidth;
-		const h = area?.clientHeight || window.innerHeight;
-		return computeGeometry(this.prefs.density, w, h);
-	}
-
-	private setupCanvas() {
-		const canvas = this.canvas!;
-		const geo = this.geometry();
-		this.geoKey = `${geo.s} ${geo.X} ${geo.Y} ${geo.dpr}`;
-		this.sender.resize(geo.X, geo.Y);
-		const r = (this.renderer = new Renderer(this.sender.layout, this.sender.mode, geo.s, QUIET));
-		canvas.width = r.width;
-		canvas.height = r.height;
-		canvas.style.width = `${r.width / geo.dpr}px`;
-		canvas.style.height = `${r.height / geo.dpr}px`;
-		const mask = this.maskCanvas!;
-		mask.width = r.width;
-		mask.height = r.height;
-		const mctx = mask.getContext('2d')!;
-		const mimg = mctx.createImageData(r.width, r.height);
-		new Uint32Array(mimg.data.buffer).set(r.maskLayer());
-		mctx.putImageData(mimg, 0, 0);
-		this.cellCanvas!.width = this.sender.layout.X + 2 * QUIET;
-		this.cellCanvas!.height = this.sender.layout.Y + 2 * QUIET;
-		this.cellImage = this.cellCtx!.createImageData(this.cellCanvas!.width, this.cellCanvas!.height);
-		new Uint32Array(this.cellImage.data.buffer).fill(r.ink);
-		this.pending = false;
-		this.prepare();
-		this.flip();
-		this.updateStats();
-	}
-
-	private prepare() {
-		const t0 = performance.now();
-		const { cells } = this.sender.nextFrame();
-		this.buildTimes.push(performance.now() - t0);
-		if (this.buildTimes.length > 30) this.buildTimes.shift();
-		this.renderer.cellPixels(cells, new Uint32Array(this.cellImage!.data.buffer));
-		this.cellCtx!.putImageData(this.cellImage!, 0, 0);
-		this.pending = true;
-	}
-
-	private flip() {
-		if (!this.pending) return;
-		const ctx = this.ctx!;
-		ctx.imageSmoothingEnabled = false;
-		ctx.drawImage(this.cellCanvas!, 0, 0, this.canvas!.width, this.canvas!.height);
-		ctx.drawImage(this.maskCanvas!, 0, 0);
-		this.pending = false;
-		this.shownFrames++;
-	}
-
-	// Flip on the display refresh closest to a fixed schedule, so any rate keeps its cadence
-	// (45 fps on a 60 Hz screen alternates one and two refreshes instead of falling to 30).
-	// Slow rates sleep until shortly before a flip; fast ones look at every refresh.
-	schedule() {
-		clearTimeout(this.tickTimer);
-		if (!this.sender || !this.playing) return;
-		const period = 1000 / this.fps;
-		const wait = this.nextFlipAt - performance.now() - 20;
-		if (period > 40 && wait > 0)
-			this.tickTimer = window.setTimeout(() => requestAnimationFrame(this.tick), wait);
-		else requestAnimationFrame(this.tick);
-	}
-
-	private tick = (ts: number) => {
-		if (!this.sender || !this.playing) return;
-		const period = 1000 / this.fps;
-		// start, or after a pause or a stall: from now
-		if (!this.nextFlipAt || ts - this.nextFlipAt > 2 * period) this.nextFlipAt = ts;
-		if (ts + 4 >= this.nextFlipAt) {
-			this.flip();
-			this.prepare();
-			this.nextFlipAt = Math.max(this.nextFlipAt + period, ts + period / 2);
-		}
-		this.schedule();
-	};
-
-	// ---------- start / reconfigure
-	async start(name: string, bytes: Uint8Array, text?: string) {
-		this.sending = true;
-		this.preparing = true;
-		this.isText = text !== undefined;
-		this.label = text !== undefined ? text.replace(/\s+/g, ' ').slice(0, 40) : name;
-		this.size = bytes.length;
-		this.stats = null;
-		await tick(); // the bar is laid out: the code is sized to the space above it
-		this.prepared = await preparePayload(bytes, name);
-		if (this.prefs.engine === 'wasm') await loadWasm(wasmUrl);
-		this.newSender();
-		this.preparing = false;
-		const ok = flashOk();
-		this.flashAsk = !ok;
-		this.playing = ok;
-		this.wake();
-		this.schedule();
-	}
-
-	// Both engines emit bit-identical streams, so switching keeps the transfer id and the
-	// receiver keeps its progress.
-	private newSender(keepTid?: number) {
-		const geo = this.geometry();
-		if (this.sender && this.sender.free) this.sender.free();
-		const Impl = this.prefs.engine === 'wasm' ? WasmSender : Sender;
-		this.sender = new Impl(this.prepared, {
-			mode: this.prefs.mode,
-			ecc: this.prefs.ecc,
-			X: geo.X,
-			Y: geo.Y,
-			tid: keepTid
-		});
-		this.buildTimes = [];
-		this.setupCanvas();
-	}
-
-	private updateStats() {
-		if (!this.sender) return;
-		const per = this.sender.bytesPerFrame();
-		const rate = per * this.fps;
-		const L = this.sender.layout;
-		this.stats = {
-			rate,
-			perFrame: per,
-			pass: this.prepared.payload.length / rate,
-			X: L.X,
-			Y: L.Y,
-			bpc: MODES[this.sender.mode].bpc
-		};
-	}
-
-	/** Called once a second by the page: the encode time shown in the settings' details. */
-	sample() {
-		if (this.buildTimes.length)
-			this.buildMs = this.buildTimes.reduce((a, b) => a + b, 0) / this.buildTimes.length;
-	}
-
-	async set<K extends 'density' | 'mode' | 'ecc' | 'engine'>(key: K, value: Prefs[K]) {
-		if (this.prefs[key] === value) return;
-		this.prefs[key] = value;
-		this.savePrefs();
-		if (!this.sender) return;
-		if (key === 'density') this.setupCanvas();
-		else if (key === 'engine') {
-			if (value === 'wasm') await loadWasm(wasmUrl);
-			this.newSender(this.sender.tid);
-		} else this.reconfigure();
-	}
-
-	// Mode/ECC changes keep the same transfer (and the receiver's progress) when the
-	// packet size can be preserved; otherwise a new transfer starts.
-	private reconfigure() {
-		const keep = this.sender.reconfigure({ mode: this.prefs.mode, ecc: this.prefs.ecc });
-		if (!keep) this.newSender();
-		else this.setupCanvas();
-	}
-
-	/** The rate in force: the chosen one, held to what this screen can play. */
-	get fps() {
-		return Math.min(this.prefs.fps, this.fpsMax);
-	}
-
-	setFps(fps: number) {
-		this.prefs.fps = Math.max(4, Math.min(fps, this.fpsMax));
-		this.schedule();
-		this.savePrefs();
-		this.updateStats();
+	/** Seconds of sound for the file to arrive, with no frame lost. */
+	get estimate() {
+		return this.sender ? this.sender.estimate() : 0;
 	}
 
 	setSource(v: 'file' | 'text') {
 		this.prefs.source = v;
-		this.savePrefs();
+		this.save();
 	}
 
-	acceptFlash() {
+	setSpeed(v: Speed) {
+		this.prefs.speed = v;
+		this.save();
+		// the packets keep their size in every mode: receivers keep their progress
+		this.sender?.setSpeed(SPEEDS[v]);
+	}
+
+	setStyle(v: Style) {
+		this.prefs.style = v;
+		this.save();
+		if (this.sender) this.sender.style = v; // from the next frame on
+	}
+
+	setVolume(v: number) {
+		this.prefs.volume = v;
+		this.save();
+		if (this.gain && this.ctx && this.playing)
+			this.gain.gain.setTargetAtTime(v, this.ctx.currentTime, 0.05);
+	}
+
+	async start(name: string, bytes: Uint8Array, text?: string) {
+		this.stop();
+		this.error = '';
+		this.preparing = true;
+		// the audio context first, inside the tap: phones allow sound only from a user gesture
+		this.ensureContext();
 		try {
-			localStorage.setItem('lumen.flashOk', '1');
-		} catch {
-			/* storage unavailable: ask again next time */
+			const prepared = await preparePayload(bytes, name);
+			this.sender = new Sender(prepared, { ...SPEEDS[this.prefs.speed], style: this.prefs.style });
+			this.label = text !== undefined ? text.slice(0, 80) : name;
+			this.isText = text !== undefined;
+			this.size = bytes.length;
+			this.payload = prepared.payload.length;
+			this.packets = this.sender.K;
+			this.seconds = 0;
+			this.playedBefore = 0;
+			this.sending = true;
+			await this.play();
+		} catch (e) {
+			this.error = String((e as Error)?.message || e);
+			this.sending = false;
+		} finally {
+			this.preparing = false;
 		}
-		this.flashAsk = false;
-		this.playing = true;
-		this.schedule();
 	}
 
-	togglePlay() {
-		if (this.flashAsk) return this.acceptFlash();
-		this.playing = !this.playing;
-		this.schedule();
+	private ensureContext() {
+		if (this.ctx) return;
+		// iOS: sound from a page plays even with the ring switch on silent
+		const nav = navigator as unknown as { audioSession?: { type: string } };
+		if (nav.audioSession) nav.audioSession.type = 'playback';
+		const C =
+			window.AudioContext ||
+			(window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+		try {
+			this.ctx = new C({ sampleRate: SAMPLE_RATE, latencyHint: 'playback' });
+		} catch {
+			this.ctx = new C();
+		}
+		this.conv =
+			this.ctx.sampleRate === SAMPLE_RATE
+				? null
+				: new RateConverter(SAMPLE_RATE, this.ctx.sampleRate);
+		this.gain = this.ctx.createGain();
+		this.gain.gain.value = 0;
+		this.analyser = this.ctx.createAnalyser();
+		this.analyser.fftSize = 2048;
+		this.analyser.smoothingTimeConstant = 0.75;
+		this.gain.connect(this.analyser).connect(this.ctx.destination);
 	}
 
-	/** The code's area changed size (window, fullscreen, settings): regrid if the code changes. */
-	resized() {
+	async play() {
 		if (!this.sender) return;
-		const geo = this.geometry();
-		if (`${geo.s} ${geo.X} ${geo.Y} ${geo.dpr}` !== this.geoKey) this.setupCanvas();
+		this.ensureContext();
+		const ctx = this.ctx!;
+		await ctx.resume();
+		this.nextTime = ctx.currentTime + 0.12;
+		this.gain!.gain.cancelScheduledValues(ctx.currentTime);
+		this.gain!.gain.setValueAtTime(0, ctx.currentTime);
+		this.gain!.gain.linearRampToValueAtTime(this.prefs.volume, this.nextTime + FADE);
+		this.playing = true;
+		this.playedFrom = this.nextTime;
+		this.schedule();
+		clearInterval(this.timer);
+		this.timer = window.setInterval(() => this.schedule(), 250);
+		this.lockScreen();
 	}
 
-	close() {
-		clearTimeout(this.tickTimer);
-		if (this.sender && this.sender.free) this.sender.free();
-		this.sender = null;
-		this.prepared = null;
-		this.sending = false;
-		this.flashAsk = false;
-		this.stats = null;
-	}
-
-	get active() {
-		return !!this.sender;
-	}
-
-	// keep the screen on
-	async wake() {
-		try {
-			if ('wakeLock' in navigator && !this.wakeLock) {
-				this.wakeLock = await navigator.wakeLock.request('screen');
-				this.wakeLock.addEventListener('release', () => (this.wakeLock = null));
-			}
-		} catch {
-			/* not available */
+	private schedule() {
+		const ctx = this.ctx;
+		if (!ctx || !this.sender || !this.playing) return;
+		this.seconds = this.playedBefore + Math.max(0, ctx.currentTime - this.playedFrom);
+		while (this.nextTime < ctx.currentTime + AHEAD) {
+			let chunk: Float32Array = this.sender.nextChunk();
+			if (this.conv) chunk = this.conv.push(chunk);
+			const buf = ctx.createBuffer(1, chunk.length, ctx.sampleRate);
+			buf.getChannelData(0).set(chunk);
+			const src = ctx.createBufferSource();
+			src.buffer = buf;
+			src.connect(this.gain!);
+			if (this.nextTime < ctx.currentTime) this.nextTime = ctx.currentTime + 0.05; // fell behind
+			src.start(this.nextTime);
+			src.onended = () => {
+				const i = this.sources.indexOf(src);
+				if (i >= 0) this.sources.splice(i, 1);
+			};
+			this.sources.push(src);
+			this.nextTime += chunk.length / ctx.sampleRate;
 		}
+	}
+
+	/** Pause: fade out and drop what is scheduled; play() starts a fresh frame. */
+	pause() {
+		if (!this.ctx || !this.playing) return;
+		const ctx = this.ctx;
+		this.playedBefore = this.seconds;
+		this.gain!.gain.cancelScheduledValues(ctx.currentTime);
+		this.gain!.gain.setTargetAtTime(0, ctx.currentTime, FADE / 3);
+		const stopAt = ctx.currentTime + FADE;
+		for (const s of this.sources) s.stop(stopAt);
+		this.sources = [];
+		this.playing = false;
+		clearInterval(this.timer);
+		this.wake?.release().catch(() => {});
+		this.wake = null;
+	}
+
+	toggle() {
+		if (this.playing) this.pause();
+		else this.play();
+	}
+
+	stop() {
+		this.pause();
+		this.sender = null;
+		this.sending = false;
+		this.seconds = 0;
+	}
+
+	private async lockScreen() {
+		try {
+			this.wake = (await navigator.wakeLock?.request('screen')) ?? null;
+			this.wake?.addEventListener('release', () => (this.wake = null));
+		} catch {
+			/* not offered */
+		}
+	}
+
+	wakeUp() {
+		if (this.playing && !this.wake) this.lockScreen();
 	}
 
 	destroy() {
-		clearTimeout(this.tickTimer);
-		if (this.sender && this.sender.free) this.sender.free();
-		this.sender = null;
-		if (this.wakeLock) this.wakeLock.release().catch(() => {});
+		this.stop();
+		this.ctx?.close().catch(() => {});
+		this.ctx = null;
 	}
 }
+
+export const FRAME_SECONDS = FRAME_LEN / SAMPLE_RATE;

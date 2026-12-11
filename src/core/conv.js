@@ -1,11 +1,12 @@
 // Convolutional code K = 7, generators 171 and 133 (octal), the code of DVB, 802.11 and DAB,
-// punctured to rate 1/2, 2/3 or 3/4, with a soft-decision Viterbi decoder.
+// punctured to rate 1/2, 2/3, 3/4 or 5/6, with a soft-decision Viterbi decoder.
 // The trellis starts in state 0 and is closed by 6 zero tail bits.
 
 export const RATES = [
   { name: '1/2', num: 1, den: 2, pattern: [[1], [1]] },
   { name: '2/3', num: 2, den: 3, pattern: [[1, 0], [1, 1]] },
   { name: '3/4', num: 3, den: 4, pattern: [[1, 0, 1], [1, 1, 0]] },
+  { name: '5/6', num: 5, den: 6, pattern: [[1, 0, 1, 0, 1], [1, 1, 0, 1, 0]] },
 ];
 const G0 = 0o171;
 const G1 = 0o133;

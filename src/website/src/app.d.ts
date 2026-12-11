@@ -10,7 +10,7 @@ declare global {
 		protocol: string;
 		version: string;
 	};
-	/** The public address of the site, e.g. https://lumencode.link */
+	/** The public address of the site, e.g. https://sonocode.link */
 	const __SITE__: string;
 
 	namespace App {

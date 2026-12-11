@@ -6,11 +6,14 @@ import { sealPacket } from '../src/core/packet.js';
 import { Listener } from '../src/core/listen.js';
 import { Rng } from '../src/core/util.js';
 import { channel } from './channel.js';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
+import { PREAMBLE_GAINS, dataGains } from '../src/core/music.js';
+import { GAINS } from '../src/core/phy.js';
 
-const measured = existsSync('test/out/rir.json') ? Float64Array.from(JSON.parse(readFileSync('test/out/rir.json', 'utf8'))) : null;
+// speaker -> room -> microphone of a laptop, measured with test/rir.js (first 180 ms)
+const measured = Float64Array.from(JSON.parse(readFileSync(new URL('./data/rir-laptop.json', import.meta.url), 'utf8')));
 
-export function makeSignal({ mod = 2, rate = 0, frames = 6, seed = 1, level = 0.25 } = {}) {
+export function makeSignal({ mod = 2, rate = 0, frames = 6, seed = 1, level = 0.25, style = process.env.STYLE || 'music' } = {}) {
   const r = new Rng(seed);
   const { m, k } = frameLayout(mod, rate);
   const sent = [];
@@ -23,7 +26,8 @@ export function makeSignal({ mod = 2, rate = 0, frames = 6, seed = 1, level = 0.
       msgs.push(sealPacket(msg));
     }
     sent.push(msgs);
-    const s = modulateFrame({ mod, rate }, encodeFrame(mod, rate, msgs), level);
+    const shape = { pre: PREAMBLE_GAINS, data: style === 'plain' ? () => GAINS : (sym) => dataGains(f, sym, mod) };
+    const s = modulateFrame({ mod, rate }, encodeFrame(mod, rate, msgs), level, shape);
     for (let i = 0; i < s.length; i++) out[f * FRAME_LEN + i] += s[i];
   }
   return { samples: out, sent };
@@ -68,7 +72,9 @@ export const SCENARIOS = {
   'ppm150': { ppm: 150 },
   'room only': { rt60: 0.25, drr: 8 },
   'room drr15': { rt60: 0.3, drr: 15 },
-  ...(measured ? { 'measured room': { device: false, ir: measured, snr: 30, ppm: 40 }, 'measured quiet': { device: false, ir: measured, ppm: 40 }, 'measured noppm': { device: false, ir: measured } } : {}),
+  'close': { rt60: 0.15, drr: 18, snr: 28, ppm: 25 },
+  'desk': { rt60: 0.2, drr: 24, snr: 30, ppm: 25 },
+  'measured room': { device: false, ir: measured, snr: 30, ppm: 40 },
 };
 
 if (import.meta.url === `file://${process.argv[1]}`) {

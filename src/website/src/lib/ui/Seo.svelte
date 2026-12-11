@@ -36,7 +36,7 @@
 	{/each}
 	<link rel="alternate" hreflang="x-default" href={abs('en')} data-local={path('en', page)} />
 	<meta property="og:type" content="website" />
-	<meta property="og:site_name" content="Lumen Code" />
+	<meta property="og:site_name" content="SonoCode" />
 	<meta property="og:title" content={title} />
 	<meta property="og:description" content={description} />
 	<meta property="og:url" content={abs(lang)} />

@@ -1,131 +1,90 @@
-# Lumen Code
+# SonoCode
 
-High-throughput file transfer from a screen to a camera. The sender plays a file as an animated grid of coloured cells; the receiver films it and rebuilds the file. No network, no pairing, no return channel.
+Send files with sound. The sender plays a file through a loudspeaker; the receiver listens with a microphone and rebuilds it, byte for byte. No network, no pairing, no return channel: the receiver can start at any moment and loses nothing when it misses a second.
 
-[中文说明](README.zh-CN.md) · [Developer guides](docs/guide/README.md) · [Protocol (English, STE)](docs/PROTOCOL.md) · [协议（中文）](docs/PROTOCOL.zh-CN.md) · [Test vectors](test/vectors/test-vectors.json) · [Rust crate](src/rust/README.md)
+[中文说明](README.zh-CN.md) · [Protocol](docs/PROTOCOL.md) · [Test vectors](test/vectors/sonocode-vectors.json) · <https://sonocode.link>
 
-## Why another animated code?
+## What it sounds like
 
-Animated QR codes are easy to make but slow: one QR version 25 frame holds about 1.2 KB, and the square shape leaves most of a phone or monitor screen unused. Lumen Code is used the same way, by pointing a camera at a screen, and carries more per frame:
+Not like a modem. Every one of the 640 carriers carries data, but their loudness is shaped into music: a quick run of chime notes (about nine a second) over a soft chord that changes every two seconds (I–V–vi–IV). Nothing above 9 kHz, a dip where the ear is most sensitive, and fades at start and stop. A "Plain" style (soft noise) reaches a little farther. The home page plays a sample made by the real encoder.
 
-| | Animated QR (v25, typical) | Lumen Code v1 |
-|---|---|---|
-| Bits per cell | 1 | 2 (C4, default) or 3 (C8) |
-| Shape | square | fills the screen (adaptive width and height, aspect up to 2.4) |
-| Cell size | fixed by version | chosen from the physical screen size |
-| Data per frame, phone screen | ~1.2 KB | ~2.2 KB (C4) / ~3.4 KB (C8) |
-| Data per frame, 13" laptop | ~1.2 KB | ~6.9 KB (C4) / ~10.3 KB (C8) |
-| Lost frames | usually repeated cyclically | fountain code: every frame is new data |
-| One corner hidden by glare | frame lost | decodes from the other three corners |
+## Speeds
 
-At the default 12 frames per second, a laptop screen sends roughly 80–125 KB/s of raw capacity. The rate a receiver actually gets depends on its camera, and the receiver page shows it live. [Performance](docs/guide/04-performance.md) breaks the speed down item by item.
+| Speed | Modulation | Payload | Good for |
+|---|---|---|---|
+| Robust | DBPSK, rate 1/2 | 251 B/s | loud rooms, a metre or more away |
+| Normal | DQPSK, rate 2/3 | 670 B/s | noisy rooms, phone near the speaker |
+| Fast (default) | D8PSK, rate 2/3 | 1089 B/s | most rooms, phone near the speaker |
+| Fastest | D16PSK, rate 3/4 | 1676 B/s | quiet room, devices side by side |
+| Max | D16PSK, rate 5/6 | 1843 B/s | quiet desk, a hand apart |
+
+The receiver detects the speed itself and tells you when the signal allows a faster one. The sender can change speed in the middle of a transfer without the receiver losing progress. A short message arrives in one frame (2 s). Files up to 32 MB.
+
+## How it works
+
+1. The file is optionally DEFLATE-compressed and cut into 168-byte source symbols. A Raptor-style fountain code makes an endless stream of new packets from them, so any packets rebuild the file (about K + 2 of them).
+2. Each frame carries several packets: Reed–Solomon codewords, interleaved, encoded with the K = 7 convolutional code of Wi-Fi and DVB (rate 1/2 to 5/6), spread over the whole frame by a bit interleaver.
+3. The bits modulate 640 carriers between 1.5 and 9 kHz (OFDM, 48 kHz, 85 ms symbols with a 21 ms cyclic prefix that absorbs echoes), by differential phase shift keying in time: the room, the speaker and the microphone cancel out, and no channel estimate is needed.
+4. A frame starts with the same symbol twice. It stays periodic after any echo, so the receiver finds it in any room. The receiver then follows timing (a moving hand) and the clock difference between the two devices (it resamples), weights every carrier by its measured quality, and decodes with soft decisions.
+
+The [protocol specification](docs/PROTOCOL.md) gives every detail, the reference receiver and measured thresholds.
 
 ## Try it
 
-Online: <https://lumencode.link>. Open **Send** on the sending screen and choose a file, then open **Receive** on the receiving phone. Both pages work on phones and desktops. Nothing is installed, and the file never leaves the two devices.
-
-> **Photosensitivity warning:** while sending, the code flashes and changes colour as often as the screen refreshes (up to 60 times a second on most screens, 120 or more on fast ones). People who are sensitive to flashing light should not look at it. The web pages and the native apps show this warning before a code plays.
-
-- **Sender:** sends a file, or text typed or pasted in (File | Text tabs). Settings: density (low / auto / high / max), 4 or 8 colours, ECC level, frame rate, engine. Tapping the code hides or shows the controls.
-- **Receiver:** text and images open in a full-screen reader (JSON is formatted and syntax-highlighted, links are clickable, text size is adjustable); files can be saved or opened. While scanning it shows progress, speed, cell size in camera pixels, success rate, and a diagnostics line (engine time, camera fps, scans/s, new frames/s, sender fps, capture rate) with hints. When the transfer completes, the camera turns off and the statistics stay available. Pinch on the image to zoom, if the camera supports it. [Reading the dashboard](docs/guide/05-dashboard.md) explains every number.
-- **Engine switch:** both pages can run the JavaScript implementation or the Rust implementation compiled to WebAssembly (`JS | WASM`), which produce bit-identical frames. The receiver uses WASM by default; switching during a scan keeps the progress.
-- **Screen fit:** the code adapts its width and height to the display in either orientation. To receive a landscape code, turn the phone sideways.
-
-To run the web app yourself (SvelteKit, in [`src/website`](src/website/README.md)):
+Online: <https://sonocode.link>. Open **Send** on one device and **Receive** on another. To run the web app yourself (SvelteKit, in [`src/website`](src/website/README.md)):
 
 ```sh
 cd src/website && bun install
-bun run dev            # http://localhost:5173 (the camera works on localhost)
+bun run dev            # http://localhost:5173 (the microphone works on localhost)
 bun run dev:https      # https://<lan-ip>:5173 for phones (self-signed certificate)
-bun run build          # prerendered pages and a Cloudflare Worker in .svelte-kit/cloudflare
+bun run build          # prerendered pages and a Cloudflare Worker
 ```
-
-## Native apps (iOS, Android, desktop)
-
-The native apps do the same transfer on one shared Rust core ([`src/app`](src/app/README.md): app logic, scan pipeline and the protocol crate). Each platform shell only draws the UI and calls the platform. The apps look and behave like the web pages, and add what native code allows: camera planes read in place, capture at the camera's fastest rate when the sender plays fast enough to need it (no fixed limit: 240 fps on a current iPhone, whatever an Android camera offers), short exposures set by the app, playback at up to the screen's refresh rate, haptics, screen brightness, and full speed on a warm phone (work is cut only at the critical heat level).
-
-| App | Shell | Build and run | Guide |
-|---|---|---|---|
-| iOS 17+ | SwiftUI | `src/ios/scripts/run.sh` | [src/ios](src/ios/README.md) |
-| Android 10+ | Jetpack Compose | `cd src/android && ./gradlew :app:installDebug` | [src/android](src/android/README.md) |
-| macOS, Windows, Linux | GPUI | `cd src/desktop && cargo run --release` | [src/desktop](src/desktop/README.md) |
-
-Desktop builds and the Android app are on the [Releases](https://github.com/mondaylabsltd/lumen-code/releases) page: a signed and notarized macOS image, Windows and Linux archives, and a signed APK. The desktop app is tested on macOS. The Windows and Linux builds, webcam included, are new and have not yet been tried on real machines.
-
-The iPhone app is on the [App Store](https://apps.apple.com/app/apple-store/id6838220301?pt=126581639&mt=8&ct=github-readme) at US$2.99, paid once (no subscription, no in-app purchases, no ads). The web version, the desktop builds and the Android APK are free, and anyone can build every app from this repository for free.
 
 ## Use it in your own project
 
-There is no package to install: take the code from this repository, pinned to a tag or a commit. A coding agent can follow the steps below as written.
+The protocol library is [`src/core`](src/core): plain ES modules, no dependencies, no build step. It runs in browsers, Node, Deno and Bun.
 
-| You build | Take | Then read |
-|---|---|---|
-| A web page or a Node program | the folder `src/core/` — ES modules, no build step, no dependencies. For the faster engine add `dist/wasm/lumen.wasm`; `src/core/wasm-engine.js` loads it | [Integration guide](docs/guide/03-integration.md) §3.2–§3.3 |
-| A Rust program | `lumen-code = { git = "https://github.com/mondaylabsltd/lumen-code" }` in `Cargo.toml`; the library is `lumen` (no dependencies) | [src/rust/README.md](src/rust/README.md) |
-| An app in another language (Swift, Kotlin, C, …) | the C ABI of the same crate: `src/rust/include/lumen.h`, built with `--features ffi` | [Integration guide](docs/guide/03-integration.md) §3.5 |
-| A new implementation | the [specification](docs/PROTOCOL.md) and [`test/vectors/test-vectors.json`](test/vectors/test-vectors.json) | [Integration guide](docs/guide/03-integration.md) §3.7 |
+```js
+import { Sender, AudioReceiver, preparePayload, SPEEDS } from './src/core/transfer.js';
 
-Every integration must follow these rules ([specification](docs/PROTOCOL.md) §10.4, §11, §13):
+// sender: 48 kHz mono samples, one frame (2 s) at a time, forever
+const tx = new Sender(await preparePayload(bytes, 'notes.txt'), { ...SPEEDS.fast, style: 'music' });
+const chunk = tx.nextChunk(); // Float32Array, play them back to back
 
-- Use the receiver unchanged. It enforces the limits and restarts a transfer whose file check fails.
-- The file name and the content come from the sender. Never use the name as a path, and treat the file as one from an unknown source.
-- Warn the user before a code plays, because it flashes many times per second.
+// receiver: feed 48 kHz microphone samples in any block size
+const rx = new AudioReceiver();
+await rx.push(samples);
+const file = rx.result(); // { name, bytes } once, when the file is complete and checked
+```
 
-## How it works (short)
-
-1. The file is optionally DEFLATE-compressed and split into source blocks.
-2. A Raptor-style fountain code turns each block into an endless stream of symbols. About K + 2 different symbols rebuild a block of K symbols (measured average: about 1.6 symbols more than K).
-3. Each symbol becomes a packet with a CRC, then a Reed–Solomon codeword.
-4. Codewords are laid along a Hilbert curve into the grid, so each codeword occupies a compact patch and a torn camera frame loses only a few codewords.
-5. Three finders, one corner pattern, a lattice of alignment markers and four header copies let the receiver locate the grid under perspective, lens distortion, blur and moiré.
-
-The [developer guides](docs/guide/README.md) explain this with figures and numbers. The full, normative description is [docs/PROTOCOL.md](docs/PROTOCOL.md).
+Rules for every integration (protocol §11–§12): keep the receiver's limits, never use the received name as a path, and treat the content as coming from an unknown source.
 
 ## Repository
 
 ```
-docs/PROTOCOL.md, *.zh-CN.md     protocol specification (English STE / Chinese)
-docs/guide/                      developer guides (how it works, scanner, integration, performance, dashboard)
-src/core/                        JavaScript reference implementation (protocol library, ES modules)
-src/website/                     the web app (SvelteKit): home, sender, receiver, in English and Chinese
-src/rust/                        Rust reference implementation (zero dependencies, C ABI, WASM)
-src/app/                         shared core of the native apps (app logic, scan pipeline, uniffi bindings)
-src/ios/ src/android/ src/desktop/   native shells (SwiftUI, Jetpack Compose, GPUI)
-src/web/, dist/                  the previous static site (still deployed until the switch to src/website); dist/wasm/lumen.wasm is the WASM engine
-src/tools/                       WASM build, the previous site's build and dev server, figure and link-preview generators
-test/                            Node tests, camera simulator, robustness suites
-test/vectors/test-vectors.json   conformance vectors (generated by test/vectors.js)
+docs/PROTOCOL.md                 protocol specification
+src/core/                        JavaScript reference implementation
+  phy.js                           OFDM frames: modulation, demodulation, timing and clock tracking
+  listen.js                        detection (Schmidl–Cox + matched filter), flywheel, resampling
+  codec.js, conv.js, rs.js         frame layout, convolutional code + Viterbi, Reed–Solomon
+  music.js                         the chime shaping of the carriers
+  packet.js, fountain.js, transfer.js   packets, descriptor, fountain code, sender and receiver
+src/website/                     the web app (SvelteKit, Cloudflare): home, send, receive, en + zh
+test/                            vectors, transfer and PHY tests, acoustic channel simulator,
+                                 over-the-air tests (macOS), impulse-response measurement
 ```
 
 ## Tests
 
 ```sh
-npm test                 # conformance vectors, fuzz/property tests, core, packets/blocks, end-to-end through a camera model, JS<->WASM
-npm run test:fuzz        # the fuzz/property tests with 20 times more cases
-npm run test:robustness  # perspective, rotation, mirroring, blur, bloom, moiré, motion, exposure
-cd src/rust && cargo test --release   # the same vectors, differential tests against JS, fuzz/property tests, decoding of JS-simulated frames
-cd src/app && cargo test --release    # native app core: app logic, camera pipeline, rolling-shutter simulation
-node test/bench.js; cd src/rust && cargo run --release --example measure -- bench   # throughput of each stage
-cd src/website && bun run test:e2e    # the web app in Chromium: a recorded transfer as its webcam, both engines, both languages
+npm test                 # vectors, Reed–Solomon and fountain code, transfers, PHY through the channel simulator
+node test/phy-sim.js     # every modulation through every simulated channel (rooms, noise, clock offset, bursts)
+node test/thresholds.js  # the SNR each speed needs
+node test/air.js 8       # over the air on a Mac: its speaker to its microphone (builds test/tools/record.swift)
+node test/air-file.js fast 20000 bin   # a whole file over the air
+cd src/website && bun run test:e2e     # the receiver in Chromium with a fake microphone
 ```
 
-The camera simulator (`test/camera.js`) models perspective, barrel distortion, optical blur, colour crosstalk, white balance, vignetting, bloom, moiré, motion blur, 4:2:0 chroma subsampling and noise. In a randomised "hand-held, badly aimed" batch in 4-colour mode, about 27–28 of 30 frames and 86–89 % of all codewords decode. The frames that fail have about 3 camera pixels per cell plus heavy blur.
+## Licence
 
-## Performance (Apple M2, 1080p camera frame)
-
-| Scanner | Phone-size code | Laptop-size code |
-|---|---|---|
-| JavaScript (V8) | 14–16 ms | 41–45 ms |
-| Rust → WebAssembly | 9–10 ms | 21 ms |
-| Rust native | 7–9 ms | 16 ms |
-
-The receiver also skips frames it has already decoded (it reads only the header, about 8 ms in JS), locks its scan rate to the sender's frame rate (about 1.6 scans per sender frame instead of one per camera frame), and has the GPU crop and scale only the region around the code to about 6 pixels per cell before a worker sees it. Panels over the video use no background blur, and the camera turns off when a transfer completes. Together these cut the work several times over and keep phones cool.
-
-## Status
-
-- Protocol version 1.0 is final and frozen (2026-10-20): its wire format will not change. All apps and the web version, 1.0.0, use it. The specification covers the wire format and the receiver: validity rules, a transfer state machine, limits, errors, security considerations and extension rules.
-- Two independent implementations (JavaScript, Rust) pass the same conformance vectors: encoding, decoding of valid and invalid input, and packet streams through the receiver state machine. On pseudo-random corpora (20 000 headers, 20 000 descriptors, 5 000 damaged DEFLATE streams, 2 000 fountain symbol sets) they make identical decisions.
-- Validation so far: simulation, Chrome with a fake camera stream, and early tests on real phones. Real-device tuning continues; please report camera models and conditions that do not work well.
-- When you report a problem, quote the version. The web pages show it at the bottom of the home page and of the send and receive cards ("Version 9cc2078 · 2026-10-20", the commit of the sources); the apps show it at the bottom of their home screen and in the details of a received file.
-- License: [MIT](LICENSE).
-- The website loads a visit-statistics script (`tj.appsdata.org`, see the [privacy policy](https://lumencode.link/privacy)) from `src/website/src/app.html`. Remove it there, and from the CSP in `src/website/vite.config.ts`, if you host your own copy.
+MIT. The packet, descriptor and fountain code layers come from [Lumen Code](https://lumencode.link), the screen-to-camera protocol by the same authors.

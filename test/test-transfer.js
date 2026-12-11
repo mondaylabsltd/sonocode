@@ -1,52 +1,84 @@
-// Packet-level transfer tests (no visual layer): source blocks, loss, reordering, descriptor timing.
-import { Sender, Receiver, preparePayload, blockPlan } from '../src/core/transfer.js';
+// Transfer layer: packets only (no sound), then whole files through the simulated channel.
+import { Sender, Receiver, AudioReceiver, preparePayload, blockPlan, SPEEDS } from '../src/core/transfer.js';
 import { Rng } from '../src/core/util.js';
+import { channel } from './channel.js';
 
 let failures = 0;
-async function run(label, size, { loss = 0.2, X = 140, Y = 240, mode = 1, compressible = false, shuffle = false } = {}) {
-  const rng = new Rng(size ^ 0x5eed);
+const fail = (...a) => {
+  failures++;
+  console.log('FAIL', ...a);
+};
+
+function makeFile(size, seed, compressible = false) {
+  const rng = new Rng(size ^ seed);
   const file = new Uint8Array(size);
   if (compressible) for (let i = 0; i < size; i++) file[i] = 97 + ((i * 7) % 13) + (rng.next() % 50 === 0 ? 1 : 0);
-  else for (let i = 0; i < size; i += 4) { const v = rng.next(); file[i] = v; file[i + 1] = v >>> 8; file[i + 2] = v >>> 16; file[i + 3] = v >>> 24; }
-  const prepared = await preparePayload(file, 'blocks.bin');
-  const tx = new Sender(prepared, { mode, X, Y });
-  const rx = new Receiver();
-  const t0 = performance.now();
-  let sent = 0;
-  let queue = [];
-  for (let f = 0; f < 200000; f++) {
-    for (const p of tx.nextPackets()) {
-      sent++;
-      if (rng.next() / 2 ** 32 < loss) continue;
-      queue.push(p);
-    }
-    if (shuffle && queue.length > 64) for (let i = queue.length - 1; i > 0; i--) { const j = rng.next() % (i + 1); [queue[i], queue[j]] = [queue[j], queue[i]]; }
-    for (const p of queue) await rx.push(p);
-    queue = [];
-    if (f % 4 === 3) {
-      const out = await rx.tryFinish();
-      if (out && out.bytes) {
-        const ok = out.bytes.length === size && out.bytes.every((v, i) => v === file[i]);
-        const pr = rx.progress();
-        console.log(`${label.padEnd(28)} ${ok ? 'OK ' : 'BAD'} size=${size} K=${tx.K} blocks=${pr.blocks} T=${tx.T} sent=${sent} overhead=${((sent * (1 - loss)) / tx.K - 1).toFixed(3)} ${((performance.now() - t0) / 1000).toFixed(1)}s`);
-        if (!ok) failures++;
-        return;
-      }
-      if (out && out.error) { console.log(label, 'ERROR', out.error); failures++; return; }
-    }
-  }
-  console.log(label, 'did not finish'); failures++;
+  else for (let i = 0; i < size; i++) file[i] = rng.next() & 255;
+  return file;
 }
 
-// block planning invariants
-for (const [L, T] of [[1, 200], [200, 200], [201, 200], [16384 * 200, 200], [16384 * 200 + 1, 200], [5e6, 191]]) {
+async function packets(label, size, { loss = 0.2, speed = 'normal', compressible = false, shuffle = false, switchTo } = {}) {
+  const rng = new Rng(size ^ 0x5eed);
+  const file = makeFile(size, 1, compressible);
+  const tx = new Sender(await preparePayload(file, 'blocks.bin'), SPEEDS[speed]);
+  const rx = new Receiver();
+  let sent = 0;
+  for (let f = 0; f < 100000; f++) {
+    if (switchTo && f === 3) tx.setSpeed(SPEEDS[switchTo]);
+    let q = tx.nextPackets().filter(() => (sent++, rng.next() / 2 ** 32 >= loss));
+    if (shuffle) q = q.sort(() => (rng.next() & 1) - 0.5);
+    for (const p of q) await rx.push(p);
+    const out = await rx.tryFinish();
+    if (out && out.bytes) {
+      const ok = out.bytes.length === size && out.bytes.every((v, i) => v === file[i]);
+      console.log(`${label.padEnd(34)} ${ok ? 'OK ' : 'BAD'} size=${size} K=${tx.K} frames=${f + 1} packets=${sent} overhead=${((sent * (1 - loss)) / tx.K - 1).toFixed(3)}`);
+      if (!ok) fail(label);
+      return;
+    }
+    if (out && out.error) return fail(label, out.error);
+  }
+  fail(label, 'did not finish');
+}
+
+for (const [L, T] of [[1, 168], [168, 168], [169, 168], [16384 * 168, 168], [16384 * 168 + 1, 168]]) {
   const p = blockPlan(L, T);
   const sum = p.sizes.reduce((a, b) => a + b, 0);
-  if (sum !== p.Kt || Math.max(...p.sizes) - Math.min(...p.sizes) > 1 || Math.max(...p.sizes) > 16384) { console.log('plan FAIL', L, T, p); failures++; }
+  if (sum !== p.Kt || Math.max(...p.sizes) - Math.min(...p.sizes) > 1 || Math.max(...p.sizes) > 16384) fail('plan', L, T);
 }
-await run('single small', 3000);
-await run('single, shuffled, 35% loss', 400000, { loss: 0.35, shuffle: true });
-await run('two blocks (5 MB)', 5_000_000, { loss: 0.2 });
-await run('compressible text', 2_000_000, { compressible: true });
-if (failures) { console.log(failures, 'failures'); process.exit(1); }
+await packets('tiny text', 12, { loss: 0 });
+await packets('small, 30% loss', 3000, { loss: 0.3 });
+await packets('shuffled, 35% loss', 200000, { loss: 0.35, shuffle: true });
+await packets('two blocks (3 MB), fastest', 3_000_000, { loss: 0.1, speed: 'fastest' });
+await packets('compressible text', 500_000, { compressible: true });
+await packets('speed change mid-transfer', 40_000, { switchTo: 'fastest' });
+
+// whole files through sound
+async function sound(label, size, speed, ch) {
+  const file = makeFile(size, 2, false);
+  const tx = new Sender(await preparePayload(file, 'note.txt'), { ...SPEEDS[speed], tid: 777 });
+  const frames = Math.ceil(tx.estimate() / (tx.estimate() / Math.ceil((tx.K + 2) / tx.perFrame))) + 2;
+  const parts = [];
+  for (let i = 0; i < frames + 4; i++) parts.push(tx.nextChunk());
+  const audio = new Float32Array(parts.reduce((a, p) => a + p.length, 0));
+  let at = 0;
+  for (const p of parts) (audio.set(p, at), (at += p.length));
+  const rx = new AudioReceiver();
+  const y = channel(audio, ch);
+  let got = null;
+  for (let i = 0; i < y.length && !got; i += 2048) {
+    await rx.push(y.subarray(i, i + 2048));
+    got = rx.result();
+  }
+  const ok = got && got.bytes && got.bytes.length === size && got.bytes.every((v, i) => v === file[i]);
+  console.log(`${label.padEnd(34)} ${ok ? 'OK ' : 'BAD'} ${speed} size=${size} frames=${rx.stats.frames} snr=${rx.stats.snr?.toFixed(1)}`);
+  if (!ok) fail(label);
+}
+await sound('sound: text, quiet room', 40, 'normal', { rt60: 0.2, drr: 10, snr: 25, ppm: 40 });
+await sound('sound: 4 KB, noisy', 4000, 'robust', { snr: 10, ppm: -80 });
+await sound('sound: 8 KB, fastest, close', 8000, 'fastest', { rt60: 0.15, drr: 18, snr: 28, ppm: 25 });
+
+if (failures) {
+  console.log(failures, 'failures');
+  process.exit(1);
+}
 console.log('transfer: all passed');

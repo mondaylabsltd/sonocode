@@ -1,333 +1,278 @@
-# Lumen Code v1 — Protocol Specification
+# SonoCode v1 — Protocol Specification
 
-| Item | Value |
-|---|---|
-| Protocol | Lumen Code, version 1 |
-| Status | Final. Version 1.0 is frozen (§14). |
-| Date | 2026-10-20 |
-| Language | ASD-STE100 Simplified Technical English |
-| Chinese version | [PROTOCOL.zh-CN.md](PROTOCOL.zh-CN.md) |
-| Test vectors | [test/vectors/test-vectors.json](../test/vectors/test-vectors.json) |
-| Reference implementations | JavaScript (`src/core/`), Rust (`src/rust/`) |
-| License | MIT (this document and the reference implementations) |
+Status: draft 1, 2026-12-11.
 
----
+SonoCode sends a file from one device to another with sound. The sender plays the file through a loudspeaker as a stream of frames; the receiver listens with a microphone and rebuilds the file. There is no network, no pairing and no return channel: the receiver can start at any time, and it loses nothing when it misses a frame.
+
+This document specifies the signal (sections 4–6), the coding of a frame (7), the packets and the file descriptor (8), the fountain code (9), and the rules for senders and receivers (10–12). The JavaScript reference implementation is in [`src/core`](../src/core); [`test/vectors/sonocode-vectors.json`](../test/vectors/sonocode-vectors.json) holds the conformance vectors.
+
+The layers above the physical layer (packets, file descriptor, fountain code, transfer state machine) are those of Lumen Code v1, the screen-to-camera protocol from which SonoCode was derived. Only the packet size is fixed differently (§8.1).
 
 ## 1 Scope
 
-Lumen Code moves a file from a screen to a camera. The sender shows a sequence of frames. Each frame is a grid of coloured cells. The receiver records the frames with a camera and decodes them.
-
-The protocol uses no network, no pairing and no return channel. The receiver can start at any time. The receiver can lose frames. Each frame carries new data, so the receiver does not need a specific frame.
-
 This document specifies:
 
-- the frame format (grid, patterns, header, codewords, colours),
-- the packet format and the file descriptor,
-- the fountain code that makes the packet stream,
-- the requirements for senders (§10) and receivers (§11),
-- the errors (§12), the security properties (§13), the extension rules (§14) and conformance (§15).
+- the sound of a frame: sample rate, carriers, symbols, preamble, header and data symbols;
+- the coding of the data symbols: convolutional code, interleaving, Reed–Solomon code;
+- packets, the file descriptor, the payload and the fountain code;
+- what a sender must do and what a receiver must do, including limits and security rules.
 
-A receiver can use any algorithm to find and sample the grid in a camera image. Section 11.6 describes the algorithm of the reference receivers. It is informative.
-
-The protocol does not give confidentiality or authentication (§13).
+Detection, synchronisation and demodulation methods of a receiver are informative: a receiver can use any method that reads the specified signal. Section 11.6 describes the reference method.
 
 ## 2 Conventions
 
 ### 2.1 Requirement words
 
-The words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY have the meanings of RFC 2119. Sections and notes that use the word "informative" do not contain requirements.
+MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are as in RFC 2119.
 
 ### 2.2 Numbers and operators
 
-- All integers are unsigned, unless the text says differently.
-- `floor(a / b)` is integer division. `ceil(a / b)` is `floor((a + b − 1) / b)`.
-- `a mod b` is the remainder. It is always in `[0, b)`.
-- `XOR`, `AND`, `>>` and `<<` are bit operators.
-- "32-bit arithmetic" means that each result is reduced modulo 2^32.
-- `bitlen(k)` is the number of bits in `k`. Example: `bitlen(1) = 1`, `bitlen(4) = 3`.
-- A prime is an integer ≥ 2 that has no divisors other than 1 and itself.
+`0x` marks a hexadecimal number. `floor`, `ceil`, `mod` (result in 0 … m − 1), `AND`, `OR`, `XOR`, `<<` and `>>` have their usual meaning. "32-bit arithmetic" means modulo 2^32, unsigned. Multi-byte integers are big-endian.
 
 ### 2.3 Byte and bit order
 
-- Multi-byte fields in packets and descriptors are big-endian.
-- A bit sequence made from bytes starts with the most significant bit of the first byte.
-- An integer made from a bit sequence uses the first bit as the most significant bit.
+Bits of a byte are numbered from the most significant (bit 7). Where a byte sequence becomes a bit sequence, the most significant bit of each byte comes first.
 
 ### 2.4 Terminology
 
 | Term | Meaning |
 |---|---|
-| cell | One square of the grid. The cell is the unit of all frame dimensions. |
-| grid | The X × Y cells of one frame. |
-| frame | One image that the sender shows. |
-| ink, paper | The dark and the light reference colours. |
-| data cell | A cell that carries codeword bits. |
-| slot | The position of a data cell in the data order (§4.6). |
-| codeword | One Reed–Solomon codeword of n bytes. |
-| packet | The message part of one codeword (k = n − nsym bytes). |
-| symbol | One fountain-code encoding symbol of T bytes. |
-| transfer | All frames that carry one file. A transfer has one transfer ID. |
-| source block | A part of the payload that the fountain code encodes separately. |
-| discard | Remove from memory and do not use. A discarded item has no other effect. |
+| carrier | one frequency of the OFDM signal, an FFT bin `k` of an N-point FFT at 48 kHz |
+| symbol | N samples of the sum of all carriers, preceded by a cyclic prefix of CP samples |
+| frame | preamble, header symbol and D data symbols: the unit that a receiver finds and decodes |
+| codeword | a Reed–Solomon codeword of n bytes |
+| packet | the k = n − nsym message bytes of a codeword (§8) |
+| transfer | all frames of one file, identified by TID |
 
 ## 3 Overview (informative)
 
-```
-file ──(optional DEFLATE)──► payload ──split──► source blocks (≤ 16384 symbols of T bytes)
-                                                    │ fountain code (§9)
-                                                    ▼
-             file descriptor ──► packets: [transfer ID | M,SBN,ESI | T bytes | CRC-16]
-                                                    │ Reed–Solomon (§7)
-                                                    ▼
-                                    codewords ──bits──► data cells (Hilbert order, whitened)
-                                                    │ + finders, corner, markers, header
-                                                    ▼
-                                         frame (grid of coloured cells) ──► screen ──► camera
-```
+1. The file is optionally compressed with DEFLATE and cut into source symbols of T = 168 bytes. A Raptor-style fountain code makes an endless stream of encoding symbols from them.
+2. Each encoding symbol becomes a packet: transfer ID, block and symbol numbers, 168 payload bytes, CRC-16.
+3. A frame carries m packets. Each packet becomes a Reed–Solomon codeword. The codewords are interleaved byte by byte, encoded with a K = 7 convolutional code (rate 1/2, 2/3, 3/4 or 5/6), and the coded bits are interleaved over the whole frame and whitened.
+4. The coded bits modulate 640 carriers between 1.5 and 9 kHz by differential phase shift keying in time (1 to 4 bits per carrier and symbol). Each symbol lasts 85.3 ms plus a 21.3 ms cyclic prefix that absorbs echoes.
+5. A frame starts with a preamble (the same symbol twice) for detection and timing, and a header symbol that gives the modulation and the code rate. A frame lasts 2.005 s.
+6. The receiver finds preambles, follows the timing and the clock offset of the sender, decodes the frames, and gives the packets to the fountain decoder. The file arrives when enough packets of any frames have arrived.
 
-A receiver does these steps in the opposite direction. One complete packet is enough to use the data in it. The receiver can reconstruct a source block when it has slightly more than K different packets of that block: on average 1 to 2.4 packets more than K (Appendix C.2).
+Because the data is in the phase change of each carrier from one symbol to the next, the receiver needs no estimate of the room, the loudspeaker or the microphone: they rotate and scale each carrier, and that cancels between neighbouring symbols. For the same reason the loudness of each carrier is free: the sender uses it to make the sound pleasant (§6.5).
 
-Errors are found at four levels. Each level discards what it cannot use:
+## 4 Signal
 
-| Level | Check | Section |
+### 4.1 Parameters
+
+| Symbol | Value | Meaning |
 |---|---|---|
-| frame header | four copies, CRC-16, validity rules | §6.3 |
-| codeword | Reed–Solomon | §7 |
-| packet | CRC-16, validity rules | §8 |
-| file | descriptor validity, size and CRC-32 of the result | §8.4, §11.3 |
+| FS | 48 000 Hz | sample rate |
+| N | 4096 | FFT size (85.33 ms); carrier spacing FS / N = 11.71875 Hz |
+| CP | 1024 | cyclic prefix (21.33 ms) |
+| NS | N + CP = 5120 | samples per symbol |
+| K0 | 128 | first carrier (1500 Hz) |
+| C | 640 | number of carriers: k = K0 … K0 + C − 1 (1500 … 8988.3 Hz) |
+| D | 16 | data symbols per frame |
+| PRE_LEN | CP + 2N = 9216 | preamble samples |
+| FRAME_LEN | PRE_LEN + (1 + D) · NS = 96 256 | frame samples (2.0053 s) |
 
-## 4 Grid
+Carrier index `q` = 0 … C − 1 is FFT bin `K0 + q`.
 
-### 4.1 Dimensions and coordinates
+### 4.2 Symbols
 
-The grid has X columns and Y rows. X and Y MUST be in the range 40 to 511.
-
-The cell `(x, y)` is in column x and row y. The cell `(0, 0)` is at the top-left corner. The cell index is `i = y · X + x`.
-
-Each cell has one kind: fixed, header, marker or data. Sections 4.2 to 4.5 assign the kinds in this sequence. Cells that do not get a kind are data cells. For all X and Y in the range, the assignments do not overlap.
-
-### 4.2 Finders and the corner pattern
-
-The grid has three finders and one corner pattern. Each one is a square of 7 × 7 fixed cells.
-
-| Pattern | Top-left cell |
-|---|---|
-| Finder TL | (0, 0) |
-| Finder TR | (X − 7, 0) |
-| Finder BL | (0, Y − 7) |
-| Corner pattern BR | (X − 7, Y − 7) |
-
-For the cell `(ox + i, oy + j)` with `i, j` in `[0, 7)`, calculate `d = max(|i − 3|, |j − 3|)`.
-
-- In a finder, the cell is paper if `d = 3` or `d ≤ 1`. Other cells are ink.
-- In the corner pattern, the cell is paper if `d = 3` or `d = 0`. Other cells are ink.
-
-A line through the centre of a finder crosses paper, ink, paper, ink and paper in the proportions 1 : 1 : 3 : 1 : 1. A line through the centre of the corner pattern crosses them in the proportions 1 : 2 : 1 : 2 : 1.
-
-### 4.3 Separators
-
-Each pattern has a separator of ink cells on its inner sides. For each `i` from 0 to 7 (both included), set these cells to fixed ink:
+A symbol is described by a phase `φ[q]` and an amplitude `a[q] > 0` for each carrier. Its body is
 
 ```
-(7, i)  (i, 7)  (X−8, i)  (X−1−i, 7)  (7, Y−1−i)  (i, Y−8)  (X−8, Y−1−i)  (X−1−i, Y−8)
+body[n] = Σ_q a[q] · cos(2π · (K0 + q) · n / N + φ[q]),     n = 0 … N − 1
 ```
 
-### 4.4 Header copies
+A segment of `len` samples made from a body starts CP samples before the body: sample `i` of the segment is `body[(i − CP) mod N]`, for `i = 0 … len − 1`. Thus the first CP samples are a copy of the end of the body (the cyclic prefix).
 
-The grid has four copies of the frame header (§6). Each copy has 70 header cells. Bit `b` of a copy is in the cell given below, with `r = floor(b / 10)` and `c = b mod 10`:
+### 4.3 Frame
 
-| Copy | Near | Cell of bit b |
+| Samples from the frame start | Segment | Length |
 |---|---|---|
-| 0 (A) | Finder TL, right side | (8 + c, r) |
-| 1 (B) | Finder TL, lower side | (r, 8 + c) |
-| 2 (C) | Finder TR, left side | (X − 18 + c, r) |
-| 3 (D) | Finder BL, upper side | (r, Y − 18 + c) |
+| 0 | preamble: segment of body P | PRE_LEN (CP + P + P) |
+| PRE_LEN | header symbol H | NS |
+| PRE_LEN + (1 + s) · NS | data symbol s, s = 0 … D − 1 | NS |
 
-A header cell with bit value 1 is paper. A header cell with bit value 0 is ink.
+Frames follow each other without a gap: the next frame starts FRAME_LEN samples after the start of a frame. A sender MAY leave silence between frames.
 
-### 4.5 Alignment markers
+The phases are:
 
-Alignment markers make a lattice. Calculate the lattice positions along one axis of D cells (D is X or Y) as follows:
+- **Preamble P.** `φ_P[q] = PRE[q] · π/2`, where `PRE[q]` is the q-th value of `Rng(0x50C0DE01).next() AND 3` (Appendix A.2), q = 0 … C − 1.
+- **Header H.** `φ_H[q] = φ_P[q] + π · h[q]`, where `h[q]` is the header bit of carrier q (§5).
+- **Data symbol s.** `φ_s[q] = φ_prev[q] + 2π · p / M`, where `φ_prev` is the phase of the previous symbol (H for s = 0), `M = 2^b`, `b` = bits per carrier of the modulation, and `p` is the phase step of the carrier's bits (§4.4).
+
+The phases accumulate: each symbol continues from the previous one. Only the phase *differences* carry information.
+
+### 4.4 Modulations and bit mapping
+
+| Modulation value | Name | b (bits per carrier and symbol) |
+|---|---|---|
+| 1 | DBPSK | 1 |
+| 2 | DQPSK | 2 |
+| 3 | D8PSK | 3 |
+| 4 | D16PSK | 4 |
+
+A frame carries `Bc = D · C · b` coded bits `c[0 … Bc − 1]` (§7). Carrier q of data symbol s carries the b bits `c[(s · C + q) · b + j]`, j = 0 … b − 1, the first bit as the most significant bit of the value `v`. The phase step `p` is the number with `gray(p) = v`, where `gray(p) = p XOR (p >> 1)` (Gray code: neighbouring phases differ in one bit).
+
+### 4.5 Edges (informative)
+
+The reference sender multiplies the first 64 samples of each segment by a rising raised-cosine window, continues each segment for 64 samples after its end (the body continues periodically) with a falling window, and adds that tail to the first samples of the next segment. These 64 samples lie in the next cyclic prefix, so a receiver that places its FFT window as in §11.6 does not see them. They remove clicks between symbols.
+
+## 5 Header
+
+The header is 2 bytes:
+
+| Byte | Bits | Field |
+|---|---|---|
+| 0 | 7–6 | version = 0 |
+| 0 | 5–3 | modulation (1 … 4, §4.4) |
+| 0 | 2–1 | code rate (0 = 1/2, 1 = 2/3, 2 = 3/4, 3 = 5/6, §7.3) |
+| 0 | 0 | reserved = 0 |
+| 1 | 7–0 | CRC-8 of byte 0 (Appendix A.3) |
+
+Header bit `i` (i = 0 … 15) is bit `7 − (i mod 8)` of byte `floor(i / 8)`. Carrier q carries header bit `i = q mod 16`, whitened: `h[q] = bit_i XOR HW[q]`, where `HW[q]` is the q-th value of `Rng(0x50C0DE02).next() AND 1`. Each header bit is thus on 40 carriers spread over the band.
+
+**Validity.** A receiver MUST discard a frame whose header has a wrong CRC-8, a version other than 0, a modulation outside 1 … 4, or a reserved bit that is not 0.
+
+Example: DQPSK, rate 2/3 → byte 0 = 0x12, byte 1 = 0x7E.
+
+## 6 Amplitudes and level
+
+### 6.1 Freedom of the sender
+
+The amplitudes `a[q]` of each symbol are chosen by the sender. A receiver MUST NOT depend on them, except that it MAY use the reference preamble amplitudes of §6.2 as a matched-filter template. The amplitudes MAY change from symbol to symbol.
+
+### 6.2 Reference amplitudes (comfort gains)
+
+The preamble and header symbols of the reference sender use the comfort gains
 
 ```
-span = D − 7
-segs = max(1, floor((span + 9) / 18))
-while segs > 1 and span < 16 · segs:
-    segs = segs − 1
-for i = 0 … segs:
-    L[i] = 3 + floor((2 · i · span + segs) / (2 · segs))
+g(f) = sqrt(1500 / f) · 10^(−dip(f) / 20),     dip(f) = 5 · exp(−(log2(f / 3500))² / (2 · 0.45²))
 ```
 
-The lattice points are `(LX[i], LY[j])` for all `i` and `j`. The four corner points of the lattice are the centres of the finders and of the corner pattern. Do not put markers at these four points.
+at the carrier frequency f: a pink tilt (−3 dB per octave) and a dip of 5 dB around 3.5 kHz, where the ear is most sensitive. A sender SHOULD use these amplitudes for the preamble.
 
-At each other lattice point, put a marker of 3 × 3 marker cells. The centre cell is paper. The eight other cells are ink.
+### 6.3 Level (informative)
 
-### 4.6 Data cells and data order
+The reference sender scales each frame to an RMS of 0.25 (full scale 1) and clips the rare peaks above full scale. The player's volume then sets the loudness.
 
-All other cells are data cells. Their sequence is the data order. Calculate it as follows:
+### 6.4 Data symbols: plain style (informative)
 
-1. Find the smallest power of two `N` with `N ≥ max(X, Y)`.
-2. For `d = 0 … N·N − 1`, calculate `(x, y) = hilbert(N, d)` (Appendix A.4).
-3. If `x < X`, `y < Y` and the cell `(x, y)` is a data cell, append it to the data order.
+In the plain style the data symbols use the comfort gains, like the preamble.
 
-The position of a cell in the data order is its slot. `D` is the number of data cells.
+### 6.5 Data symbols: chime style (informative)
 
-> Informative: the Hilbert curve keeps each codeword in one compact area. A torn frame (the camera reads half of the old frame and half of the new frame) then loses only the codewords on the tear line. Slot 0 is at the top-left corner.
+In the chime style (the reference default) the energy of the data symbols is gathered on the notes of a chord, and one note at a time is lifted above the others. The signal then sounds like a run of chimes over a soft chord, not like noise, and every carrier still carries data. The reference shaping (`src/core/music.js`):
 
-### 4.7 Whitening
+- Chord of frame number `f` (counted by the sender from 0): `f mod 4` in A major, I–V–vi–IV: {A, C♯, E}, {E, G♯, B}, {F♯, A, C♯}, {D, F♯, A}.
+- Bed: each carrier gets `max(floor, exp(−d² / (2 · 0.3²)))`, where d is its distance in semitones to the nearest chord note in any octave.
+- Melody: in data symbol s, one chord note between 1.6 and 5 kHz is lifted; the lifted note walks up the chord and down again, one step per symbol (9.4 notes a second). The bed is `bed` dB below the lifted note.
+- The depth depends on the modulation, because the faster modulations need strong carriers everywhere: DBPSK and DQPSK floor −13 dB, bed −9 dB; D8PSK −10 dB, −7 dB; D16PSK −7 dB, −5 dB.
+- Each shape is multiplied by the comfort gains and scaled to the same total power as the comfort gains.
 
-Each slot `s` has a whitening value:
+The cost is signal-to-noise ratio on the quieter carriers: about 1.5–6 dB in the thresholds of Appendix C, depending on the modulation.
+
+## 7 Coding of a frame
+
+### 7.1 Frame layout
+
+For a modulation (b bits per carrier) and a code rate:
 
 ```
-w[s] = mix32(0x9E3779B9 XOR ((s + 1) · 0x85EBCA6B)) AND 7        (32-bit arithmetic)
+Bc     = D · C · b                                coded bits of the frame
+bytes  = floor(infoCapacity(Bc, rate) / 8)        information bytes (§7.3)
+k      = T + 7 = 175                              packet length (§8.1)
+m      = floor(bytes / (k + 16))                  packets per frame
+if floor(bytes / m) > 255: m = ceil(bytes / 255)
+n      = floor(bytes / m)                         codeword length
+nsym   = n − k                                    Reed–Solomon parity bytes (≥ 16)
+I      = m · n · 8                                information bits used
 ```
 
-`mix32` is in Appendix A.1.
+The resulting layouts (payload rate = m · 168 bytes per frame):
 
-## 5 Colour modes
+| Modulation | Rate | Bc | Information bytes | m | n | nsym | Payload B/s |
+|---|---|---|---|---|---|---|---|
+| DBPSK | 1/2 | 10240 | 639 | 3 | 213 | 38 | 251 |
+| DBPSK | 2/3 | 10240 | 852 | 4 | 213 | 38 | 335 |
+| DBPSK | 3/4 | 10240 | 959 | 5 | 191 | 16 | 419 |
+| DBPSK | 5/6 | 10240 | 1065 | 5 | 213 | 38 | 419 |
+| DQPSK | 1/2 | 20480 | 1279 | 6 | 213 | 38 | 503 |
+| DQPSK | 2/3 | 20480 | 1705 | 8 | 213 | 38 | 670 |
+| DQPSK | 3/4 | 20480 | 1919 | 10 | 191 | 16 | 838 |
+| DQPSK | 5/6 | 20480 | 2132 | 11 | 193 | 18 | 922 |
+| D8PSK | 1/2 | 30720 | 1919 | 10 | 191 | 16 | 838 |
+| D8PSK | 2/3 | 30720 | 2559 | 13 | 196 | 21 | 1089 |
+| D8PSK | 3/4 | 30720 | 2879 | 15 | 191 | 16 | 1257 |
+| D8PSK | 5/6 | 30720 | 3199 | 16 | 199 | 24 | 1340 |
+| D16PSK | 1/2 | 40960 | 2559 | 13 | 196 | 21 | 1089 |
+| D16PSK | 2/3 | 40960 | 3412 | 17 | 200 | 25 | 1424 |
+| D16PSK | 3/4 | 40960 | 3839 | 20 | 191 | 16 | 1676 |
+| D16PSK | 5/6 | 40960 | 4265 | 22 | 193 | 18 | 1843 |
 
-The colour mode sets the bits per cell (bpc) and the palette. The values are nominal sRGB colours.
+Because T is the same in every layout, a sender can change the modulation and the code rate from one frame to the next without changing the transfer (§8.1).
 
-| Mode | Name | bpc | Palette index → colour |
+### 7.2 Reed–Solomon codewords and byte interleaving
+
+Each of the m packets (k bytes) is encoded as a systematic Reed–Solomon codeword RS(n, k) over GF(256) with the primitive polynomial 0x11D and the generator `Π (x − α^i)`, i = 0 … nsym − 1 (α = 2). The codeword is the k packet bytes followed by the nsym parity bytes. (A codeword with n < 255 is a shortened code.)
+
+The information bytes are interleaved over the codewords: information byte `j · m + c` is byte j of codeword c (j = 0 … n − 1, c = 0 … m − 1). The I information bits are these m · n bytes, most significant bit first.
+
+### 7.3 Convolutional code
+
+The code has constraint length 7 and the generators 0o171 and 0o133.
+
+```
+state = 0                                  the last 6 input bits; the newest in bit 5
+for each input bit x (the I information bits, then 6 zero tail bits):
+    reg  = (x << 6) OR state
+    out0 = parity(reg AND 0o171)           parity: XOR of all bits
+    out1 = parity(reg AND 0o133)
+    state = (state >> 1) OR (x << 5)
+```
+
+For input bit number i (tail bits included), the encoder emits out0 if `P0[i mod p] = 1`, then out1 if `P1[i mod p] = 1`:
+
+| Rate | p | P0 | P1 |
 |---|---|---|---|
-| 0 | C2 | 1 | 0 ink, 1 paper |
-| 1 | C4 | 2 | 0 ink, 1 (0, 216, 255), 2 (255, 40, 150), 3 (255, 214, 0) |
-| 2 | C8 | 3 | 0 ink, 1 (44, 80, 255), 2 (26, 222, 96), 3 (0, 220, 255), 4 (255, 52, 76), 5 (250, 52, 220), 6 (255, 214, 10), 7 paper |
+| 1/2 | 1 | 1 | 1 |
+| 2/3 | 2 | 1 0 | 1 1 |
+| 3/4 | 3 | 1 0 1 | 1 1 0 |
+| 5/6 | 5 | 1 0 1 0 1 | 1 1 0 1 0 |
 
-- Ink is (10, 13, 20). Paper is (242, 244, 248).
-- Mode 3 is reserved (§14).
-- In mode C8, the bits of the index are (R, G, B). One wrong colour channel then gives one wrong bit.
-- A sender SHOULD use the nominal colours. A sender MAY change the colours a small quantity for its display.
-- A receiver MUST NOT need the exact nominal colours. It SHOULD measure the colours in each frame (§11.6).
+`codedLength(I, rate)` is the number of emitted bits for I information bits. `infoCapacity(Bc, rate)` is the largest I with `codedLength(I, rate) ≤ Bc`.
 
-> Informative: C4 is the recommended default. C8 carries 50 % more bits per cell, but it needs good focus and low moiré.
+### 7.4 Bit interleaving and whitening
 
-## 6 Frame header
-
-### 6.1 Fields
-
-The frame header has 70 bits. The fields are in this sequence:
-
-| Bits | Field | Value |
-|---|---|---|
-| 4 | version | 1 |
-| 2 | mode | 0, 1 or 2 (§5) |
-| 9 | X | 40 … 511 |
-| 9 | Y | 40 … 511 |
-| 8 | n | codeword length in bytes |
-| 7 | nsym / 2 | half the number of parity bytes |
-| 8 | seq | frame sequence number, 0 … 255 |
-| 7 | reserved | 0 |
-| 16 | CRC | CRC-16/CCITT-FALSE of the first 54 bits |
-
-Calculate the CRC over the first 54 bits as a bit sequence (Appendix A.3). Then append the 16 CRC bits, most significant bit first.
-
-These values follow from the fields:
+Let `e[0 … Lc − 1]` be the coded bits (Lc = codedLength(I, rate) ≤ Bc). The permutation `perm` of 0 … Bc − 1:
 
 ```
-bpc = bits per cell of the mode (§5)
-k   = n − nsym                   packet length in bytes (§8)
-T   = k − 7                      symbol length in bytes (§8)
-cpc = ceil(8 · n / bpc)          cells per codeword (§7.2)
-m   = floor(D / cpc)             codewords per frame; D from the grid X × Y (§4.6)
+perm = [0, 1, …, Bc − 1]
+rng = Rng(0x50C0DE10 + 4 · modulation + rate)
+for i = Bc − 1 down to 1:
+    j = rng.next() mod (i + 1)
+    swap perm[i] and perm[j]
 ```
 
-### 6.2 Masks
+Then `c[perm[i]] = e[i]` for i < Lc, and the other bits of c are 0. Finally c is whitened: with `w = Rng(0x50C0DE20)`, for each `i0 = 0, 32, 64, …`: `v = w.next()`; `c[i0 + t] = c[i0 + t] XOR ((v >> t) AND 1)` for t = 0 … 31 (while i0 + t < Bc).
 
-Each copy `c` (0 to 3) has a different mask. Before the sender writes copy `c`, it does an XOR of header bit `i` with:
-
-```
-m[c][i] = mix32(0x4C554D45 + i + 977 · c) AND 1        (32-bit arithmetic)
-```
-
-> Informative: copy B is copy A transposed. If a receiver reads a mirrored image with its axes swapped, it reads copy B where it expects copy A. The different masks make the CRC fail in that condition. The receiver then tries the correct orientation.
-
-### 6.3 Validity
-
-A header is valid only if all of these conditions are true:
-
-- the CRC is correct,
-- version is 1,
-- mode is 0, 1 or 2,
-- X ≥ 40 and Y ≥ 40,
-- nsym ≥ 2,
-- T ≥ 16, that is, `n − nsym ≥ 23`,
-- m ≥ 1.
-
-A sender MUST make only valid headers. A receiver MUST discard a frame that has no valid header, except as §11.1 permits. A sender MUST set the reserved bits to 0. A receiver MUST ignore the reserved bits.
-
-> Informative: from the rules, n is in 25 … 255 and nsym is an even number in 2 … 232.
-
-### 6.4 Frame sequence number
-
-The sender MUST increase `seq` by 1 (mod 256) for each new frame. The first value is not specified. A sender SHOULD use a random first value.
-
-> Informative: seq identifies a frame only for a short time. It repeats every 256 frames, which is 4.3 s at 60 frames per second. Section 11.5 gives the rule for receivers.
-
-## 7 Codewords
-
-### 7.1 Reed–Solomon code
-
-Each codeword has n bytes. It has `k = n − nsym` message bytes and nsym parity bytes.
-
-- The field is GF(2^8) with the primitive polynomial x^8 + x^4 + x^3 + x^2 + 1 (0x11D). The primitive element α is 2.
-- The generator polynomial is `g(x) = (x − α^0)(x − α^1) … (x − α^(nsym−1))`.
-- The code is systematic. The codeword is the message followed by the remainder of `message(x) · x^nsym` divided by `g(x)`.
-- Byte `i` of the codeword is the coefficient of `x^(n−1−i)`.
-
-### 7.2 Codewords per frame
-
-```
-cpc = ceil(8 · n / bpc)        cells per codeword
-m   = floor(D / cpc)           codewords per frame
-```
-
-Each frame carries exactly m codewords.
-
-### 7.3 From codeword to cells
-
-Codeword `j` (0 ≤ j < m) uses the slots `j · cpc` to `(j + 1) · cpc − 1`.
-
-1. Make the bit sequence of the n codeword bytes (§2.3). Append zero bits to get `cpc · bpc` bits.
-2. For `t = 0 … cpc − 1`, read bits `t · bpc` to `t · bpc + bpc − 1` as the integer `v`.
-3. Put the value `v XOR (w[s] AND (2^bpc − 1))` in slot `s = j · cpc + t`.
-
-The value of a data cell is a palette index (§5). The sender shows the palette colour of that index.
-
-### 7.4 Filler
-
-The slots from `m · cpc` to `D − 1` are filler. The sender MUST calculate their values as follows (32-bit arithmetic):
-
-```
-r = mix32(seq + 0x01234567)
-for s = m · cpc … D − 1:
-    r = mix32(r + s)
-    value[s] = r AND (2^bpc − 1)
-```
-
-A receiver MUST ignore filler slots.
-
-> Informative: the filler makes the frame a function of its inputs only, so that test vectors can check frames bit by bit. Random filler also keeps the colour statistics of the frame uniform.
+c modulates the data symbols as in §4.4.
 
 ## 8 Packets
 
 ### 8.1 Format
 
-The message of each codeword is one packet of `k = n − nsym` bytes:
+A packet is the k = 175 message bytes of one codeword:
 
 | Bytes | Field |
 |---|---|
 | 0–1 | transfer ID (TID) |
 | 2 | bit 7: M (metadata flag); bits 6–0: SBN (source block number) |
 | 3–4 | ESI (encoding symbol ID) |
-| 5 … k − 3 | payload, `T = k − 7` bytes |
-| k − 2 … k − 1 | CRC-16/CCITT-FALSE of bytes 0 … k − 3 |
+| 5 … 172 | payload, T = 168 bytes |
+| 173–174 | CRC-16/CCITT-FALSE of bytes 0 … 172 (Appendix A.3) |
 
-- T is at least 16 (§6.3).
-- T MUST NOT change during a transfer. A receiver identifies a transfer by the pair (TID, T).
+- In version 1, T is 168 for every modulation and code rate.
+- A receiver identifies a transfer by the pair (TID, T).
 - A receiver MUST discard a packet with a wrong CRC.
-
-> Informative: Reed–Solomon decoding with erasures can accept a wrong codeword. The packet CRC stops almost all of these (Appendix C.1). The file check (§11.3) stops the rest.
 
 ### 8.2 Data packets
 
@@ -338,7 +283,7 @@ If M is 0, the packet is a data packet. The payload is fountain symbol ESI of so
 If M is 1, the packet is a metadata packet. ESI is the metadata index. The sender MUST set SBN to 0. A receiver MUST discard a metadata packet with SBN ≠ 0.
 
 - Index 0 is the file descriptor (§8.4).
-- Other indexes are reserved (§14). A receiver MUST discard metadata packets with other indexes.
+- Other indexes are reserved (§13). A receiver MUST discard metadata packets with other indexes.
 
 ### 8.4 File descriptor
 
@@ -356,7 +301,7 @@ The file descriptor fills the T payload bytes of metadata packet 0:
 | after the name | list of TLV records |
 | remainder | 0 |
 
-**The name.** The name is for display and for a suggested file name. N can be 0. N MUST NOT be more than `min(255, T − 15)`. If the name is longer, the sender MUST cut it at a UTF-8 character boundary.
+**The name.** The name is for display and for a suggested file name. N can be 0. N MUST NOT be more than `min(255, T − 15)`. If the name is longer, the sender MUST cut it at a UTF-8 character boundary. A text message is sent as a file named `message.txt`, UTF-8.
 
 **The TLV list.** A TLV record has a type byte, a length byte `ℓ` and `ℓ` value bytes. Parse the list from the byte after the name:
 
@@ -372,27 +317,15 @@ while p < T:
     p = p + 2 + ℓ
 ```
 
-Version 1 defines no TLV types. A receiver MUST ignore records with unknown types. The sender MUST fill the bytes after the list with 0. A receiver MUST ignore the bytes after the end of the list.
+Version 1 defines no TLV types. A receiver MUST ignore records with unknown types. The sender MUST fill the bytes after the list with 0.
 
-**Validity.** A descriptor is valid only if all of these conditions are true:
-
-- the descriptor version is 1,
-- flags bits 1–7 are 0,
-- `N ≤ T − 15`,
-- the name is valid UTF-8,
-- the TLV list is not malformed,
-- if flags bit 0 is 0, then `L = F`,
-- the number of source blocks Z (§9.2) is not more than 128.
-
-A receiver MUST discard a descriptor that is not valid. The descriptor MUST NOT change during a transfer.
+**Validity.** A descriptor is valid only if: the version is 1; flags bits 1–7 are 0; `N ≤ T − 15`; the name is valid UTF-8; the TLV list is not malformed; if flags bit 0 is 0, then `L = F`; and the number of source blocks Z (§9.2) is not more than 128. A receiver MUST discard a descriptor that is not valid. The descriptor MUST NOT change during a transfer.
 
 ## 9 Payload, source blocks and fountain code
 
 ### 9.1 Payload
 
-If flags bit 0 is 1, the payload is the file compressed with raw DEFLATE (RFC 1951). Otherwise the payload is the file. A sender MAY compress. A receiver MUST be able to decompress.
-
-A compressed payload is exactly one raw DEFLATE stream. It ends with the block that has BFINAL = 1, and no byte follows that block. The unused bits of the last byte can have any value.
+If flags bit 0 is 1, the payload is the file compressed with raw DEFLATE (RFC 1951). Otherwise the payload is the file. A sender MAY compress. A receiver MUST be able to decompress. A compressed payload is exactly one raw DEFLATE stream; it ends with the block that has BFINAL = 1, and no byte follows that block.
 
 ### 9.2 Source symbols and source blocks
 
@@ -405,21 +338,17 @@ K[b]     = KS + 1 if b < ZL, else KS
 start[b] = K[0] + … + K[b − 1]
 ```
 
-Global source symbol `i` is payload bytes `i · T` to `i · T + T − 1`. Use zero bytes after the end of the payload. Block `b` has the source symbols `start[b]` to `start[b] + K[b] − 1`.
-
-Z MUST NOT be more than 128. Thus L is at most `2^21 · T` bytes.
+Global source symbol `i` is payload bytes `i · T` to `i · T + T − 1`; use zero bytes after the end of the payload. Block `b` has the source symbols `start[b]` to `start[b] + K[b] − 1`. Z MUST NOT be more than 128.
 
 ### 9.3 Seed
 
-Each source block has its own seed (32-bit arithmetic):
-
 ```
-seed[b] = mix32(TID · 65537 + 0x51ED + b · 0x9E3779B9)
+seed[b] = mix32(TID · 65537 + 0x51ED + b · 0x9E3779B9)          32-bit arithmetic
 ```
 
 ### 9.4 Parameters
 
-For a block with K source symbols (in §9.4 to §9.7, X and L are local names: they are not the grid width of §4 or the payload length of §8.4):
+For a block with K source symbols (in §9.4 to §9.7, X and L are local names):
 
 ```
 X  = the smallest integer ≥ 2 with X · (X − 1) ≥ 2 · K
@@ -440,29 +369,25 @@ The encoder makes L intermediate symbols `C[0] … C[L − 1]` of T bytes each. 
 
 Do step 2 before step 3.
 
-`PI(h)` is a pseudo-random half of the source symbols:
-
 ```
-rng = Rng(mix32(seed XOR ((h + 1) · 0x5BD1E995)))
-for i = 0, 32, 64, … while i < K:
-    bits = rng.next()
-    for t = 0 … min(32, K − i) − 1:
-        if (bits >> t) AND 1 = 1: put i + t in PI(h)
-```
+PI(h):
+    rng = Rng(mix32(seed XOR ((h + 1) · 0x5BD1E995)))
+    for i = 0, 32, 64, … while i < K:
+        bits = rng.next()
+        for t = 0 … min(32, K − i) − 1:
+            if (bits >> t) AND 1 = 1: put i + t in PI(h)
 
-`LDPC(s)` is the set of source symbols that this procedure gives to row s:
-
-```
-for i = 0 … K − 1:
-    a = 1 + (floor(i / S) mod (S − 1))
-    if (2 · a) mod S = 0: a = 1
-    b = i mod S
-    put i in LDPC(b), LDPC((b + a) mod S) and LDPC((b + 2 · a) mod S)
+LDPC(s):
+    for i = 0 … K − 1:
+        a = 1 + (floor(i / S) mod (S − 1))
+        if (2 · a) mod S = 0: a = 1
+        b = i mod S
+        put i in LDPC(b), LDPC((b + a) mod S) and LDPC((b + 2 · a) mod S)
 ```
 
 ### 9.6 Encoding symbols
 
-Encoding symbol ESI `x` is the ⊕ of `C[j]` for each `j` in the list LT, and of `C[W + p]` for each `p` in the list PI. Calculate the two lists as follows:
+Encoding symbol ESI `x` is the ⊕ of `C[j]` for each `j` in LT, and of `C[W + p]` for each `p` in PI:
 
 ```
 rng = Rng(mix32(seed XOR ((x + 1) · 0x9E3779B1)))
@@ -481,9 +406,7 @@ PI = []; d1 times:
     b1 = (b1 + a1) mod P1
 ```
 
-Do the `rng.next()` calls exactly in this sequence. The call for d1 occurs only if `d < 4`.
-
-`DEG` is this table (index 0 to 30):
+Do the `rng.next()` calls exactly in this sequence. `DEG` (index 0 to 30):
 
 ```
 0, 5243, 529531, 704294, 791675, 844104, 879057, 904023, 922747, 937311, 948962,
@@ -493,77 +416,44 @@ Do the `rng.next()` calls exactly in this sequence. The call for d1 occurs only 
 
 ### 9.7 Decoding
 
-Each received symbol ESI `x` of a block gives one linear equation over GF(2) in the intermediate symbols: the ⊕ of the symbols in LT and PI of `x` is the received symbol. The S rows of step 3 and the P rows of step 2 in §9.5 give `S + P` more equations with the value zero. The block is decodable when this set of equations determines `C[0] … C[K − 1]`. A receiver MAY use any algorithm that solves the set.
-
-> Informative: whether a set of ESIs makes a block decodable depends only on the set, not on the algorithm. The test vectors use this property. The code is not systematic. The reference decoders use peeling with inactivation and then Gauss–Jordan elimination. Appendix C.2 gives the measured number of extra symbols.
+Each received symbol ESI `x` gives one linear equation over GF(2) in the intermediate symbols. The S rows of step 3 and the P rows of step 2 of §9.5 give `S + P` more equations with the value zero. The block is decodable when these equations determine `C[0] … C[K − 1]`. A receiver MAY use any algorithm that solves them. (About K + 2 symbols decode a block on average; Appendix C.3.)
 
 ## 10 Sender
 
 ### 10.1 Requirements
 
-A sender MUST:
+A sender:
 
-1. Make the payload (§9.1), the file CRC-32 and a valid descriptor (§8.4).
-2. Select a new TID for each transfer. A sender SHOULD select it at random with uniform distribution.
-3. Make only valid headers (§6.3). Keep T and the descriptor the same during the transfer.
-4. Put exactly m packets in each frame (§7.2). Each packet is the descriptor or a data packet of the transfer, with a correct CRC (§8).
-5. Send the descriptor again and again during the transfer. A receiver can start at any time and needs the descriptor.
-6. Increase seq for each frame (§6.4). Make the fixed cells, the markers, the four header copies, the codewords and the filler as §4 to §7 specify.
-7. Show each cell in the colour of its value. Rounded corners of the patterns and of the cells are permitted. A gap between cells is permitted, but the gap MUST be ink, and the colour of a cell MUST fill at least the centre half of the cell in each direction.
+- MUST choose a TID at random for each transfer;
+- MUST put m packets in each frame (§7.1), each a data packet or the descriptor;
+- MUST send the descriptor at least once in every 4 frames, and in the first frame;
+- MUST send, for each block, encoding symbols with ESIs that it has not sent before in the transfer, until it has sent 65 536 symbols of the block (then it MAY start again from ESI 0);
+- MUST NOT change T, the TID or the descriptor during a transfer; it MAY change the modulation and the code rate at any frame;
+- SHOULD warn the user that the transfer can be heard and decoded by anyone nearby (§12).
 
-A sender MAY change X, Y, the mode, n and nsym between frames, but not T (§8.1). To change T, start a new transfer with a new TID.
+### 10.2 Reference schedule (informative)
 
-The sequence of the packets, the positions of the descriptor and the selection of the parameters are the decision of the sender. A receiver MUST accept any sequence of valid packets.
+Data packet number i (counted over the transfer) belongs to block `i mod Z` with ESI `floor(i / Z)`. The descriptor goes into every frame when `Kt ≤ 2m`, otherwise into every second frame, in the slot `mix32(frame) mod m`. The sender plays frames without a gap until the user stops it.
 
-### 10.2 Reference packet schedule (informative)
+### 10.3 Reference speeds (informative)
 
-The reference sender uses this schedule. It is the schedule of the `referenceSender` test vectors.
-
-1. Put the descriptor in a frame if one of these conditions is true:
-   - `Kt ≤ 2 · m`,
-   - the frame counter (0 for the first frame) is a multiple of 4.
-2. The descriptor goes in codeword `mix32(c) mod m`, where `c` is the number of descriptors sent before (0 for the first).
-3. Fill all other codewords with data packets. Use a global packet counter `g` that starts at 0. Packet `g` is in block `b = g mod Z` and has `ESI = floor(g / Z) mod 65536`. Increase `g` by 1 for each data packet.
-
-> Informative: the position of the descriptor changes because a codeword is always in the same area of the frame. A fixed position puts the descriptor in a corner (slot 0 is at the top-left corner). If glare or the edge of the camera image hides that corner, the receiver gets data but never the descriptor.
-
-### 10.3 Selection of n and nsym (informative)
-
-The reference sender uses this procedure:
-
-```
-m0 = max(1, ceil(D / ceil(8 · 255 / bpc)))
-n  = 255; while n > 24 and m0 · ceil(8 · n / bpc) > D: n = n − 1
-nsym = max(4, 2 · floor((n · pct + 100) / 200))
-```
-
-`pct` is 10, 16, 22 or 30 for the ECC levels low, medium, high and very high. The default is 16.
-
-### 10.4 Display (informative)
-
-- Use an integer number of device pixels for each cell. Use 3 pixels or more.
-- Put a quiet zone of at least 2 cells of ink around the grid.
-- Use a frame rate that the receiver can capture. The reference sender uses 12 frames per second by default and permits up to 60.
-- The frames change many times per second. Before a code plays, tell the user that it flashes, for people who are sensitive to flashing light (photosensitive epilepsy).
-- Select the cell size from the physical size of the screen. The reference sender uses approximately 0.75 mm for each cell. It also limits the short side to 52 … 150 cells. The grid fills the display area, and the aspect ratio is not more than 2.4.
+| Speed | Modulation | Rate | Payload |
+|---|---|---|---|
+| Robust | DBPSK | 1/2 | 251 B/s |
+| Normal | DQPSK | 2/3 | 670 B/s |
+| Fast (default) | D8PSK | 2/3 | 1089 B/s |
+| Fastest | D16PSK | 3/4 | 1676 B/s |
+| Max | D16PSK | 5/6 | 1843 B/s |
 
 ## 11 Receiver
 
 ### 11.1 Frames and packets
 
-For each camera image, a receiver finds the grid, reads a header copy, samples the data cells and decodes the codewords (§11.6 gives one method). Then:
-
-1. If no header copy is valid, the receiver MAY decode the frame with the last valid header that it read, if the grid that it found agrees with X and Y of that header. It MUST NOT use that header for the frame key of §11.5.
-2. The receiver uses only codewords that Reed–Solomon decoding accepts, and only packets with a correct CRC (§8.1).
-3. The receiver gives each packet to the transfer state machine of §11.2, in any sequence.
-
-> Informative: X, Y, the mode, n and nsym usually do not change during a transfer, and seq is not necessary to decode the data. A wrong reused header does not cause wrong data: the alignment markers, the codewords and the packet CRCs find it.
+A receiver finds frames, reads their header, demodulates the data symbols into soft values of the coded bits, reverses §7.4, decodes the convolutional code, separates the codewords (§7.2) and decodes each one. It gives each packet with a correct CRC (§8.1) to the transfer state machine of §11.2, in any order. §11.6 describes the reference method.
 
 ### 11.2 Transfer state machine
 
-A receiver keeps a state for each transfer key (TID, T). It identifies a descriptor by all its T bytes. Two descriptors are "different" if one of their bytes is different.
-
-The states are:
+A receiver keeps a state for each transfer key (TID, T). Two descriptors are "different" if one of their T bytes is different.
 
 | State | Meaning |
 |---|---|
@@ -573,7 +463,7 @@ The states are:
 | REFUSED | A descriptor is accepted, but the transfer is more than a limit of the receiver (§11.4). |
 | COMPLETE | The file is delivered. |
 
-The receiver MUST do these actions. "Accept D" is: store D; calculate the source blocks (§9.2); if the transfer is more than a limit of the receiver, go to REFUSED; otherwise make one decoder for each block, give it the kept data packets of its block, discard the kept data packets with `SBN ≥ Z`, and go to RECEIVING. "Reset" is: discard all state of the key.
+"Accept D" is: store D; calculate the source blocks (§9.2); if the transfer is more than a limit of the receiver, go to REFUSED; otherwise make one decoder for each block, give it the kept data packets of its block, discard the kept data packets with `SBN ≥ Z`, and go to RECEIVING. "Reset" is: discard all state of the key.
 
 | State | Data packet | Valid descriptor, same as stored | Valid descriptor, different or none stored |
 |---|---|---|---|
@@ -583,135 +473,97 @@ The receiver MUST do these actions. "Accept D" is: store D; calculate the source
 | REFUSED | discard it | discard it | reset, then accept D |
 | COMPLETE | discard it | discard it | reset, then accept D |
 
-These rules apply in all states:
-
-- A receiver MUST discard a descriptor that is not valid (§8.4), and any other metadata packet (§8.3). They do not change the state.
-- In RECEIVING, the receiver tries to decode a block when it has at least K different symbols of the block (§9.7). If the set is not decodable, it continues to collect symbols.
-- When all blocks are decoded, the receiver does the file check (§11.3).
-
-> Informative: a "different descriptor" for a known key occurs when two transfers have the same TID and T (probability 2^−16 for random TIDs), or when a wrong descriptor passed the CRC. In both cases the newest descriptor is the best guess of what the screen shows now.
+In all states a receiver MUST discard a descriptor that is not valid (§8.4) and any other metadata packet (§8.3). In RECEIVING, the receiver tries to decode a block when it has at least K different symbols of the block. When all blocks are decoded, it does the file check (§11.3).
 
 ### 11.3 File check
 
-When all blocks are decoded:
-
 1. Join the blocks and keep the first L bytes. This is the payload.
-2. If flags bit 0 is 1, decompress the payload. Stop with a failure if the output becomes longer than F bytes, or if the payload is not exactly one correct raw DEFLATE stream (§9.1).
+2. If flags bit 0 is 1, decompress the payload. Stop with a failure if the output becomes longer than F bytes, or if the payload is not exactly one correct raw DEFLATE stream.
 3. The check is a success if the result has F bytes and its CRC-32 is the CRC-32 of the descriptor.
 
-If the check is a success, the receiver delivers the file and goes to COMPLETE. It MUST NOT deliver a file that does not pass the check.
-
-If the check fails, the receiver MUST reset the key (§11.2): it discards the descriptor, the decoders and the decoded blocks. It SHOULD tell the user, and it continues to receive. The transfer then starts again from COLLECTING.
-
-> Informative: a check failure means that one wrong packet passed all checks (Appendix C.1), or that two transfers with the same key were mixed. The receiver cannot find the wrong packet, because the fountain decoder mixes all symbols. Thus it starts again. The descriptor is also discarded, because the wrong packet can be the descriptor.
+If the check is a success, the receiver delivers the file and goes to COMPLETE. It MUST NOT deliver a file that does not pass the check. If the check fails, the receiver MUST reset the key; it SHOULD tell the user, and it continues to receive.
 
 ### 11.4 Limits
 
-A sender can be malicious (§13). A receiver MUST limit the memory and time that one sender can make it use:
+A receiver MUST limit the memory and time that one sender can make it use:
 
 - **Size.** A receiver MUST have a maximum size. If L or F of an accepted descriptor is more than this maximum, the receiver goes to REFUSED and SHOULD tell the user. It MUST NOT allocate memory in proportion to L or F before this check.
-- **Kept packets.** A receiver MUST limit the number of data packets that it keeps in COLLECTING. When it reaches the limit, it discards new data packets.
-- **Transfers.** A receiver MUST limit the number of keys that it keeps. To make space, it resets the key that received a packet least recently.
-- **Decompression.** The output of DEFLATE MUST NOT be more than F bytes (§11.3).
+- **Kept packets.** A receiver MUST limit the number of data packets that it keeps in COLLECTING.
+- **Transfers.** A receiver MUST limit the number of keys that it keeps; to make space, it resets the key that received a packet least recently.
+- **Decompression.** The output of DEFLATE MUST NOT be more than F bytes.
 - **Decoding.** A receiver SHOULD NOT try to decode a block again until it has more symbols of that block than at the last failed try.
 
-The reference receivers use these values: maximum size 256 MiB, 4096 kept packets for each key, 4 keys.
+The reference receiver uses: maximum size 32 MiB, 4096 kept packets for each key, 4 keys. (At 1 KB/s, 32 MiB take about 9 hours.)
 
-A receiver MAY reset a key at any time, for example when no packet has arrived for some time, or to free memory.
+### 11.5 Errors
 
-> Informative: the fountain code makes a reset safe. The sender never needs to know, and the receiver collects new packets.
-
-### 11.5 Frame keys
-
-A receiver MAY skip the codewords of a frame that it decoded before. It identifies the frame by the frame key (seq, X, Y, mode, n, nsym).
-
-Because seq repeats every 256 frames, a receiver MUST NOT use a frame key more than 1 s after it first recorded it. This rule is safe for senders up to 255 frames per second.
-
-### 11.6 Reference scan procedure (informative)
-
-A receiver can use any algorithm. The reference receivers use this procedure:
-
-1. Find candidates for finders (1:1:3:1:1) and for the corner pattern (1:2:1:2:1) with a run-length scan.
-2. Use any three of the four corners. Measure the cell size at each finder. Read a header copy. If the header is not valid, try the next copy, a different cell size, or the mirrored orientation.
-3. Find the alignment markers step by step from the corners. Use a least-squares homography of all known points and correct small lens distortion with the residuals of near points.
-4. Sample each data cell. Normalise its colour with the local ink and paper of the near markers.
-5. Classify the colours with k-means. Start from the nominal palette. Correct local gain (moiré, uneven light) and classify again.
-6. Decode each codeword. If decoding fails, try again with the least reliable bytes as erasures. Keep at least nsym / 2 bytes of redundancy.
-7. If no header copy is valid but the grid is found, decode the frame with the last valid header (§11.1). Forget that header after 3 such frames in a row that give no codeword.
-
-## 12 Errors
-
-The channel is one way. No error goes back to the sender. Each error has a local effect only:
+The channel is one way; no error goes back to the sender.
 
 | Error | Action of the receiver | Recovery |
 |---|---|---|
-| No valid header in a frame | Discard the frame (or use the last header, §11.1). | Next frame. |
+| Header CRC wrong or header not valid | Discard the frame. | Next frame. |
 | Reed–Solomon decoding fails | Discard the codeword. | Fountain code: other packets replace it. |
-| Packet CRC is wrong | Discard the packet. | As above. |
-| Metadata packet with SBN ≠ 0, or index ≠ 0 | Discard the packet. | Not necessary. |
-| Descriptor not valid | Discard the descriptor. | The sender sends it again (§10.1). |
-| Data packet with `SBN ≥ Z` | Discard the packet. | Not necessary. |
-| Block not decodable yet | Continue to collect. | More symbols. |
+| Packet CRC wrong | Discard the packet. | As above. |
+| Descriptor not valid; other metadata packet | Discard it. | The sender repeats the descriptor. |
 | Transfer more than a limit | Go to REFUSED. Tell the user. | None for this receiver. |
 | File check fails | Reset the key. Tell the user. | Automatic: the transfer starts again. |
 
-## 13 Security considerations
+### 11.6 Reference receiver (informative)
 
-**Model.** Any person who can put an image in front of the camera can send frames to the receiver. Any person who can see the screen, or a recording of it, can read the file.
+The reference receiver (`src/core/listen.js`, `src/core/phy.js`) works on a stream of 48 kHz samples. A microphone at another rate is converted first.
 
-**No confidentiality.** The frames are not encrypted. Do not show secret data where other persons or cameras can see the screen. An application that needs confidentiality MUST encrypt the file before it gives it to the sender.
+1. **Detection.** The preamble is the same N samples twice, and it stays periodic after any echo shorter than CP. The receiver computes `M(t) = 2 Σ x[t+i] x[t+i+N] / Σ (x[t+i]² + x[t+i+N]²)` over i = 0 … N − 1, with running sums. M is close to 1 on a preamble, about CP / N on data, and close to 0 on other sound. A stretch with M ≥ 0.4 marks a preamble; the best point of the stretch lies on the plateau.
+2. **Timing.** Near that point a matched filter with P | P (comfort gains) gives the preamble start p: the strongest path. Each FFT window starts CP/2 = 512 samples before the nominal body, which tolerates echoes up to 512 samples after the strongest path and earlier paths up to 448 samples (CP/2 minus the 64-sample edge).
+3. **Clock offset.** The phase change of each carrier from P1 to P2 gives the clock offset (a phase slope over frequency). If it is more than 3 ppm, the receiver resamples the frame to the sender's rate and starts again; the offset measured on earlier frames is the first guess. This removes the leakage between carriers that a clock offset causes over an 85 ms window.
+4. **Header.** The products `Y_H[q] · conj(Y_P2[q])` vote for the header bits (sum over the 40 carriers of each bit). The receiver checks the CRC.
+5. **Data symbols.** For each symbol, the differential products `z[q] = Y_s[q] · conj(Y_{s−1}[q])` carry the phase steps. A timing error appears as a phase slope over the carriers. The receiver estimates it twice: blindly (z^M has no data left; the phase step of z^M between carriers 1, 4, 16 and 64 apart, each step unwrapped with the last), and around the predicted timing; it keeps the estimate whose decisions fit better, corrects the symbol, and adapts its prediction (a second-order loop). This follows a hand that moves the phone.
+6. **Soft bits.** For each carrier the receiver measures, over the frame, the mean amplitude A and the variance v of the error from the nearest constellation point, and weights the soft values of that carrier by A / v. Carriers in a notch of the room, under an echo, or quiet in the chime style (§6.5), weigh little. The soft value of a bit is the max-log difference between the best constellation point with the bit 0 and the best with the bit 1.
+7. **Decoding.** Undo the whitening and the interleaving, Viterbi decoding, byte deinterleaving, Reed–Solomon decoding (errors only), packet CRC.
+8. **Flywheel.** After a frame, the next one is expected FRAME_LEN later (stretched by the clock offset); the matched filter is run there directly, so a frame whose preamble is masked by a noise is still read.
 
-**No authentication.** The CRCs find accidental errors only. They do not show who made a frame, and an attacker can calculate them. An application that needs to know the origin of a file MUST sign or authenticate the file itself, outside this protocol.
+The receiver also reports a signal-to-noise ratio, measured on the header symbol once its bits are known, and advises the user on speed with the thresholds of Appendix C.
 
-**Interference.** A second screen in front of the camera can send packets with the same key. Section 11.2 then resets the transfer. This can stop a transfer, but it cannot make the receiver deliver a file that does not pass the check of §11.3. An attacker that can show frames can also show its own complete file. The receiver cannot know which screen the user wants.
+## 12 Security considerations
+
+**Model.** Anyone who can play sound near the microphone can send frames to the receiver. Anyone who can hear the loudspeaker, or record it, can decode the file. Sound goes through walls and doors better than light.
+
+**No confidentiality.** The sound is not encrypted. An application that needs confidentiality MUST encrypt the file before it gives it to the sender.
+
+**No authentication.** The CRCs find accidental errors only. An application that needs to know the origin of a file MUST sign or authenticate the file itself.
+
+**Interference.** A second sender nearby can send packets with the same key. §11.2 then resets the transfer. This can stop a transfer, but it cannot make the receiver deliver a file that does not pass the check of §11.3.
 
 **Resource exhaustion.** A malicious descriptor can ask for 2^21 · T bytes, and a small DEFLATE payload can expand by a factor of more than 1000. The limits of §11.4 are mandatory for this reason.
 
-**The file name.** The name comes from the sender and is not trusted. A receiver MUST NOT use it as a path. A receiver that stores the file MUST remove path separators and the names `.` and `..`, and SHOULD remove control characters and characters that the file system does not accept. A receiver SHOULD show the name without control characters and bidirectional-override characters.
+**The file name.** The name comes from the sender. A receiver MUST NOT use it as a path. A receiver that stores the file MUST remove path separators and the names `.` and `..`, and SHOULD remove control characters and bidirectional-override characters.
 
-**The file content.** The content comes from the sender and is not trusted. A receiver MUST treat it as a file from an unknown source. For example, a text viewer must escape markup, and links must not run scripts.
+**The file content.** The content comes from the sender. A receiver MUST treat it as a file from an unknown source: a text viewer must escape markup, and links must not run scripts.
 
-**Residual errors.** Appendix C.1 gives the probability that a wrong packet passes the checks. A wrong file passes the file check only if, in addition, its CRC-32 and size are correct.
+**Hearing.** The sender plays a continuous sound. Implementations SHOULD start and stop it with a fade, and SHOULD NOT play above the level the user has chosen.
 
-## 14 Extensibility and versions
+## 13 Extensibility and versions
 
-The channel is one way, so there is no negotiation. The sender selects the formats. A receiver discards a format that it does not know, and ignores the parts that the table marks as parts to ignore. These are the only extension points:
+There is no negotiation. A receiver discards a format that it does not know.
 
 | Point | Rule for a receiver of this version | Use |
 |---|---|---|
-| Header version (4 bits) | Version ≠ 1: discard the header. | A new frame format. |
-| Header reserved bits (7) | Ignore them. | Frame options that receivers of this version can ignore. |
-| Mode 3 | Discard the header. | A new palette. |
+| Header version (2 bits) | Version ≠ 0: discard the frame. | A new frame format. |
+| Header reserved bit | Set: discard the frame. | A frame option. |
+| Modulation 0, 5 … 7 | Discard the frame. | New modulations. |
 | Metadata indexes 1 … 65535 | Discard the packet. | More information about the transfer. |
 | Descriptor version | Version ≠ 1: discard the descriptor. | A new descriptor format. |
 | Descriptor flags bits 1–7 | Bit set: discard the descriptor. | Changes to the meaning of the payload, for example encryption. |
 | TLV types 1 … 255 | Unknown type: ignore the record. | Optional information about the file. |
 
-A flag bit is "critical": a receiver that does not know it cannot use the transfer. A TLV record is "not critical": a receiver that does not know it can still use the transfer.
+The amplitudes of the carriers (§6) are free, so new sound styles need no new version.
 
-**Stability.** Version 1.0 is frozen. Its wire format does not change: the frame, the header, the packets, the descriptor and the fountain code stay as this document specifies them. A correction of the text that does not change the wire format is an erratum; it is added to Appendix D with its date. A change on the wire needs a new version number in the header or in the descriptor, and receivers of version 1 discard it (see the table above).
+## 14 Conformance
 
-## 15 Conformance
+**Encoder.** For the same inputs, a conforming encoder MUST produce the same bits as the vectors: header bits, the preamble phases, frame layouts, coded and interleaved frame bits from packets, packets, descriptors, fountain symbols, CRCs, mix32 and Rng. Sample values depend on floating-point arithmetic and on the amplitudes; the vectors give samples of one frame with the comfort gains, to be matched within 1e-4.
 
-**Encoder.** For the same inputs, a conforming encoder MUST make the same bytes and cells as the test vectors:
+**Receiver.** A conforming receiver MUST decode the frames of the vectors, obey §11.2 to §11.4 and §12, and discard every header that the vectors mark as not valid.
 
-- frame cells from (X, Y, mode, n, nsym, seq, packets),
-- packets from (TID, M, SBN, ESI, payload),
-- descriptors from (flags, L, F, CRC-32, name, T),
-- fountain symbols from (block data, T, TID, SBN, ESI),
-- CRC-32, CRC-16, mix32, Rng, Reed–Solomon codewords, grid layouts and block plans.
-
-**Sender.** A conforming sender MUST obey §10.1. The schedule and the parameter selection are free. The `referenceSender` vectors show the reference choices (§10.2, §10.3); they are informative.
-
-**Receiver.** A conforming receiver MUST:
-
-- accept every valid header, packet and descriptor of the vectors, and discard every one that the vectors mark as not valid (§6.3, §8). Each vector that is not valid has a correct CRC and one defect, which the vector names,
-- correct the Reed–Solomon vectors that have `2 · errors + erasures ≤ nsym`,
-- decode the fountain vectors that are marked decodable, and only those (§9.7),
-- give the results of the `streams` vectors, which are packet sequences with the results that §11.2 and §11.3 specify,
-- obey §11.4, §11.5 and §13.
-
-[test/vectors/test-vectors.json](../test/vectors/test-vectors.json) contains all vectors. The reference implementations check it in `npm test` (JavaScript) and `cargo test` (Rust).
+`node test/vectors.js --check` verifies the reference implementation against [`test/vectors/sonocode-vectors.json`](../test/vectors/sonocode-vectors.json).
 
 ---
 
@@ -738,111 +590,51 @@ next():    state = state + 0x9E3779B9        32-bit arithmetic
 
 ### A.3 Checksums
 
-| Name | Polynomial | Init | Reflect | XOR out | Check ("123456789") |
+| Name | Polynomial | Init | Reflect | XOR out | Check |
 |---|---|---|---|---|---|
-| CRC-32 | 0x04C11DB7 | 0xFFFFFFFF | yes | 0xFFFFFFFF | 0xCBF43926 |
-| CRC-16/CCITT-FALSE | 0x1021 | 0xFFFF | no | 0x0000 | 0x29B1 |
-
-For the header CRC, process one bit at a time:
-
-```
-crc = 0xFFFF
-for each bit:
-    top = ((crc >> 15) AND 1) XOR bit
-    crc = (crc << 1) AND 0xFFFF
-    if top = 1: crc = crc XOR 0x1021
-```
-
-### A.4 Hilbert curve
-
-```
-hilbert(N, d):                    N is a power of two
-    x = 0; y = 0; t = d; s = 1
-    while s < N:
-        rx = 1 AND (t >> 1)
-        ry = 1 AND (t XOR rx)
-        if ry = 0:
-            if rx = 1: x = s − 1 − x; y = s − 1 − y
-            swap x and y
-        x = x + s · rx
-        y = y + s · ry
-        t = t >> 2
-        s = s · 2
-    return (x, y)
-```
+| CRC-32 | 0x04C11DB7 | 0xFFFFFFFF | yes | 0xFFFFFFFF | "123456789" → 0xCBF43926 |
+| CRC-16/CCITT-FALSE | 0x1021 | 0xFFFF | no | 0x0000 | "123456789" → 0x29B1 |
+| CRC-8 (header) | 0x07 | 0x00 | no | 0x00 | 0x1A → 0x46 |
 
 ## Appendix B — Design notes (informative)
 
-- **Solid colour cells.** Each cell has one colour. This keeps decoding simple and tolerant of blur. The palettes keep a large distance between colours in camera RGB.
-- **Light patterns on ink.** The frame is mostly dark. This is comfortable to look at and keeps camera exposure stable.
-- **Adaptive grid.** The sender selects the grid from the physical screen size. A phone screen gets fewer, larger cells, so that a camera at its focus distance can resolve them.
-- **Any three of four corners.** Glare, blur or the edge of the camera image can hide one corner. The receiver continues with the other three.
-- **Alignment lattice.** Markers every 16 to 24 cells correct perspective and lens distortion locally.
-- **Compact codewords.** The Hilbert order puts each codeword in one area. Rolling-shutter tears and local defects then remove only some codewords.
-- **Fountain code.** Every packet is new information. The receiver needs no specific frame and no return channel.
-- **Packet CRC.** It stops wrong packets that Reed–Solomon erasure decoding can accept.
-- **Source blocks.** Each block has at most 16384 symbols. This limits decoder memory and time on small devices.
-- **Strict parsing.** Receivers discard input that is not valid, instead of a guess. Extensions use only the points of §14, each with a clear rule.
-- **Restart instead of repair.** A failed file check resets the transfer (§11.3). This is simple, it is always correct, and the event is very rare.
+- **OFDM with a long symbol.** Rooms echo. A 21 ms cyclic prefix absorbs the strong early echoes, and an 85 ms body keeps the prefix at 20 % of the time. Simulations of rooms with RT60 up to 0.5 s chose N = 4096 and CP = 1024 over shorter symbols.
+- **Differential detection in time.** No channel estimate, no pilots, any loudspeaker and microphone, any loudness per carrier.
+- **Coded OFDM.** A soft-decision convolutional code over the whole frame, after a random bit interleaver, turns the many weak carriers of a real room (notches, echoes, the quiet carriers of the chime style) into a small loss instead of errors. The short Reed–Solomon code removes the rare error bursts that the Viterbi decoder leaves.
+- **A preamble that survives echoes.** P | P stays periodic after any echo shorter than CP, so detection does not depend on the room.
+- **Clock offset.** Two devices differ by tens of ppm; over 85 ms that leaks each carrier into its neighbours. The receiver measures the offset and resamples.
+- **One packet size.** T is the same for every modulation and rate, so the sender can change speed during a transfer.
+- **Fountain code.** Every packet is new; a missed frame is replaced by any later frame.
+- **Musical amplitudes.** Data needs phases; the ear hears amplitudes. Giving the amplitudes to music costs a few dB and nothing else.
 
-## Appendix C — Residual errors and fountain overhead (informative)
+## Appendix C — Measured performance (informative)
 
-The values in this appendix come from `src/rust/examples/measure.rs` (`residual`, `fountain`, `tail`, `rank`). The reference implementations give the same results, because their decoders make the same decisions (test vectors, `differential` section).
+### C.1 Thresholds
 
-### C.1 Wrong packets
+Lowest signal-to-noise ratio (pink noise, in the band) at which a speed delivers 95 % of its packets, simulated with a clock offset and without a room (`test/thresholds.js`, chime style). "Receiver" is the SNR that the reference receiver measures on the header at that point.
 
-A wrong packet can pass all checks only if Reed–Solomon decoding accepts a wrong codeword and the packet CRC-16 is then correct by chance (probability 2^−16).
-
-The reference codeword decoder (§11.6) tries three times: without erasures, then with the nsym/4 and the nsym/2 least reliable bytes as erasures. A try with f erasures accepts a random word with the probability `V(n − f, t) / 256^(nsym − f)`, with `t = floor((nsym − f) / 2)` and `V(n, t)` = the number of words within Hamming distance t of a word. The table gives the sum over the three tries for a codeword read from garbage, for example from a misread frame. This is the worst case: a codeword with only some errors is accepted less often.
-
-| n | nsym | Reed–Solomon accepts garbage | wrong packet (× 2^−16) |
+| Speed | Payload | Channel SNR | Receiver measures |
 |---|---|---|---|
-| 255 | 26 (ECC low) | 3.7 · 10^−6 | 5.7 · 10^−11 |
-| 255 | 40 (ECC medium, default) | 9.3 · 10^−8 | 1.4 · 10^−12 |
-| 255 | 56 (ECC high) | 1.3 · 10^−12 | 2.0 · 10^−17 |
-| 255 | 76 (ECC very high) | 1.5 · 10^−19 | 2.2 · 10^−24 |
-| 127 | 20 | 1.5 · 10^−4 | 2.3 · 10^−9 |
+| Robust (DBPSK 1/2) | 251 B/s | 9 dB | 3.2 dB |
+| Normal (DQPSK 2/3) | 670 B/s | 13.5 dB | 7.9 dB |
+| Fast (D8PSK 2/3) | 1089 B/s | 15 dB | 9.6 dB |
+| Fastest (D16PSK 3/4) | 1676 B/s | 19.5 dB | 14.5 dB |
+| Max (D16PSK 5/6) | 1843 B/s | 21 dB | 15.8 dB |
 
-A Monte Carlo test of the decoder agrees with this analysis within 2 % where the rate is large enough to measure (n = 40, 63 and 100 with nsym = 4, 8 and 10). Almost all of the risk comes from the try with nsym/2 erasures. A receiver that needs fewer wrong packets can omit that try.
+The plain style needs about 1.5–6 dB less. In reverberant rooms (RT60 0.3 s, direct-to-reverberant ratio 6 dB) the reference receiver decodes up to D8PSK in the plain style.
 
-Example: a receiver that decodes 1200 codewords per second, all of them garbage, with the default parameters gets one wrong packet in approximately 19 years; with ECC low, in approximately 170 days. A wrong packet makes the file check fail (§11.3), and the transfer starts again. A wrong file is delivered only if, in addition, its size and its CRC-32 are correct (probability approximately 2^−32 for each failed check).
+### C.2 Over the air
 
-### C.2 Fountain overhead
+On a laptop (its own loudspeaker to its own microphone, about 25 dB SNR in a quiet room): every modulation at rate 1/2 and 3/4 delivered all packets, D16PSK 3/4 included; a 30 KB random file arrived at 1.19 KB/s with the earlier 7.5 kHz band. In the same room with speech and typing nearby (SNR 8–21 dB), Robust, Normal and Fast delivered all packets.
 
-The table gives the probability that a block of K source symbols is not decodable from K + e different symbols with random ESIs.
+### C.3 Fountain overhead
 
-| K | e = 0 | 1 | 2 | 3 | 4 | 5 | 8 | 16 | 32 | mean e | trials |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| 1 | 0.50 | 0.25 | 0.13 | 0.063 | 0.032 | 0.015 | 0.002 | — | — | 1.0 | 20 000 |
-| 10 | 0.71 | 0.42 | 0.23 | 0.12 | 0.061 | 0.031 | 0.003 | — | — | 1.6 | 20 000 |
-| 100 | 0.71 | 0.42 | 0.23 | 0.12 | 0.063 | 0.032 | 0.004 | — | — | 1.6 | 10 000 |
-| 1000 | 0.71 | 0.44 | 0.23 | 0.12 | 0.064 | 0.035 | 0.003 | — | — | 1.6 | 2 000 |
-| 3000 | 0.72 | 0.45 | 0.24 | 0.12 | 0.075 | 0.036 | 0.009 | 0.001 | 0 | 1.7 | 1 000 |
-| 10 000 | 0.74 | 0.45 | 0.26 | 0.15 | 0.085 | 0.050 | 0.024 | 0.002 | 0 | 1.9 | 1 000 |
-| 16 384 | 0.72 | 0.48 | 0.29 | 0.19 | 0.12 | 0.082 | 0.048 | 0.019 | 0.002 | 2.4 | 1 000 |
+The fountain code is that of Lumen Code v1. Measured with its reference decoder, the probability that a block of K symbols is not decodable from K + e different symbols is about 0.71, 0.42, 0.23, 0.12, 0.06 for e = 0 … 4 up to K = 1000 (each extra symbol halves it), with a mean of 1.6 extra symbols; for K = 16 384 the mean is 2.4.
 
-Up to K = 1000 the code behaves like a random linear code over GF(2): each extra symbol halves the probability of failure (the theoretical values are 0.71, 0.42, 0.23, 0.12, …). For larger K the distribution has a longer tail. The largest values seen were 30 extra symbols for K = 3000 and K = 10 000, and 47 for K = 16 384. A dense GF(2) rank test of the equations of §9.7 confirms that each set where the reference decoder fails is not decodable. Thus the tail is a property of the code, not of the decoder.
+### C.4 Wrong packets
 
-In practice the overhead is small: 47 symbols are less than two frames of a phone-size code, and the receiver does not need to know K + e in advance. A future version can reduce the tail with dense rows over GF(256), as RaptorQ (RFC 6330) does.
-
-Decoding time (reference Rust decoder, Apple M2 Pro, T = 200 bytes): 0.1 ms for K = 100, 0.8 ms for K = 1000, 20 ms for K = 16 384. The JavaScript decoder needs 1.1, 8.4 and 105 ms.
+A wrong packet passes only if Reed–Solomon decoding (errors only, up to nsym/2) accepts a wrong codeword and the CRC-16 is then correct by chance. For a codeword of garbage the first probability is about 2 · 10^−6 for RS(191, 175), 2 · 10^−7 for RS(193, 175) and 10^−19 for RS(213, 175); with the CRC-16, 3 · 10^−11 or less. A wrong packet makes the file check fail, and the transfer starts again.
 
 ## Appendix D — History (informative)
 
-| Version | Date | Change |
-|---|---|---|
-| Draft 1 | 2026-10-17 | First public draft. The desktop app v0.1.0 and v0.1.1 implement it. |
-| Draft 2 | 2026-10-20 | Receiver rules, validity rules, errors, security, extension rules (list below). No change on the wire. |
-| 1.0 | 2026-10-20 | Draft 2, frozen. |
-
-Draft 2 and version 1.0 change no format: the frame, the header, the packet, the descriptor and the fountain code are the same as in draft 1. Frames of a draft-1 sender are valid for a version-1.0 receiver, and the reverse. The reference sender changed its schedule (§10.2), so from the same inputs it makes different frames than in draft 1.
-
-The changes of draft 2:
-
-- §6.3: a header is valid only if T ≥ 16 and m ≥ 1. Draft 1 required these from senders only.
-- §8.3, §8.4: receivers discard metadata packets with SBN ≠ 0. The descriptor has complete validity rules: flags bits 1–7 are critical, the name must fit and be UTF-8, the TLV list must be correct, and `L = F` without compression.
-- §9.7: decodability is defined as a property of the set of symbols.
-- §10: sender requirements are separate from the reference schedule. The reference sender moves the descriptor between codewords (§10.2).
-- §11: new normative receiver rules: the transfer state machine, the file check with reset on failure, limits, and the lifetime of frame keys.
-- §12–§14: errors, security considerations and extension rules are new.
-- §15: an encoder must match the vectors for the same packets. The packet schedule is not part of conformance.
+- 2026-12-11: draft 1.

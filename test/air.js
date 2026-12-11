@@ -8,10 +8,9 @@ import { MODS, FRAME_LEN } from '../src/core/phy.js';
 import { writeWav } from './wav.js';
 
 const secs = Number(process.argv[2] || 6);
-const mods = (process.env.MODS || '1,2,3,4').split(',').map(Number);
-const rate = Number(process.env.RATE ?? 0);
+const combos = (process.env.COMBOS || '1:0,2:1,3:1,4:2,4:3').split(',').map((c) => c.split(':').map(Number));
 mkdirSync('test/out', { recursive: true });
-for (const mod of mods) {
+for (const [mod, rate] of combos) {
   const frames = Math.ceil((secs * 48000) / FRAME_LEN);
   const { samples, sent } = makeSignal({ mod, rate, frames, seed: 5 + mod, level: Number(process.env.LEVEL ?? 0.25) });
   const pad = new Float32Array(samples.length + 24000);

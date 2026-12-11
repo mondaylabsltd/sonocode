@@ -11,7 +11,8 @@
 // frames follow each other even when a noise hides a preamble from step 1.
 
 import { fft } from './fft.js';
-import { N, CP, C, K0, FRAME_LEN, GAINS, PRE_PHASES, demodulateFrame } from './phy.js';
+import { N, CP, C, K0, FRAME_LEN, PRE_PHASES, demodulateFrame } from './phy.js';
+import { PREAMBLE_GAINS } from './music.js';
 import { decodeFrame } from './codec.js';
 import { interpolate } from './resample.js';
 
@@ -26,8 +27,8 @@ const TEMPLATE = (() => {
   for (let q = 0; q < C; q++) {
     const k = K0 + q;
     const a = (PRE_PHASES[q] * Math.PI) / 2;
-    re[k] = GAINS[q] * Math.cos(a);
-    im[k] = GAINS[q] * Math.sin(a);
+    re[k] = PREAMBLE_GAINS[q] * Math.cos(a);
+    im[k] = PREAMBLE_GAINS[q] * Math.sin(a);
     re[N - k] = re[k];
     im[N - k] = -im[k];
   }

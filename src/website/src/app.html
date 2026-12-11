@@ -3,7 +3,7 @@
 	<head>
 		<meta charset="utf-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-		<meta name="theme-color" content="#07090d" />
+		<meta name="theme-color" content="#08090d" />
 		%sveltekit.head%
 		<script>
 			// Before anything is drawn: open the page in the language the visitor chose before.
@@ -12,7 +12,7 @@
 			(function () {
 				try {
 					var here = document.documentElement.lang.indexOf('zh') === 0 ? 'zh' : 'en';
-					var want = localStorage.getItem('lumen.lang');
+					var want = localStorage.getItem('sono.lang');
 					if (
 						!want &&
 						here === 'en' &&
@@ -32,7 +32,5 @@
 	</head>
 	<body data-sveltekit-preload-data="hover">
 		<div style="display: contents">%sveltekit.body%</div>
-		<!-- traffic analytics; kept last so it never delays the app -->
-		<script src="https://tj.appsdata.org/api/script.js" data-site-id="b9594b9f1c70" defer></script>
 	</body>
 </html>

@@ -1,9 +1,6 @@
-// Sender: file bytes -> stream of frames. Receiver: packets -> file.
+// Sender: file bytes -> packets -> sound frames. Receiver: packets -> file.
 
-import { makeLayout, chooseCodeword, codewordsPerFrame, MODES, ECC_LEVELS, MIN_K, MIN_T } from './layout.js';
 import {
-  encodeFrameCells,
-  packetDataSize,
   writePacketHeader,
   readPacket,
   sealPacket,
@@ -12,15 +9,21 @@ import {
   parseDescriptor,
   PKT_HDR,
   PKT_OVERHEAD,
+  MIN_T,
   MAX_BLOCKS,
   MAX_BLOCK_SYMBOLS,
   FLAG_DEFLATE,
-} from './frame.js';
+} from './packet.js';
 import { FountainEncoder, FountainDecoder } from './fountain.js';
 import { inflate } from './inflate.js';
 import { crc32, mix32 } from './util.js';
+import { modulateFrame, FRAME_LEN, RAMP, MODS } from './phy.js';
+import { frameLayout, encodeFrame, PACKET_T, RATES } from './codec.js';
+import { Listener } from './listen.js';
+import { PREAMBLE_GAINS, dataGains } from './music.js';
+import { GAINS } from './phy.js';
 
-export { FLAG_DEFLATE, MAX_BLOCK_SYMBOLS };
+export { FLAG_DEFLATE, MAX_BLOCK_SYMBOLS, MODS, RATES, FRAME_LEN };
 
 // Seed of the fountain code for source block `sbn` of transfer `tid`.
 export function fountainSeed(tid, sbn = 0) {
@@ -72,92 +75,75 @@ export async function preparePayload(fileBytes, name) {
   return { payload, meta: { name, fileSize: fileBytes.length, crc, flags, payloadLength: payload.length } };
 }
 
+// Speed presets: modulation and code rate (net payload rates at 48 kHz).
+export const SPEEDS = {
+  robust: { mod: 1, rate: 0 }, // DBPSK 1/2, 251 B/s
+  normal: { mod: 2, rate: 1 }, // DQPSK 2/3, 670 B/s
+  fast: { mod: 3, rate: 1 }, // D8PSK 2/3, 1089 B/s
+  fastest: { mod: 4, rate: 2 }, // D16PSK 3/4, 1676 B/s
+  max: { mod: 4, rate: 3 }, // D16PSK 5/6, 1843 B/s
+};
+
+/** Net payload rate (bytes per second) of a modulation and code rate. */
+export function payloadRate(mod, rate) {
+  const L = frameLayout(mod, rate);
+  return (L.m * L.T) / (FRAME_LEN / 48000);
+}
+
 export class Sender {
   /**
    * @param {{ payload: Uint8Array, meta: object }} prepared  from preparePayload()
-   * @param {{ mode?: number, ecc?: number, X?: number, Y?: number, tid?: number }} [options]
+   * @param {{ mod?: number, rate?: number, tid?: number, level?: number, style?: 'music' | 'plain' }} [options]
    */
-  constructor(prepared, { mode = 2, ecc = 1, X, Y, tid } = {}) {
+  constructor(prepared, { mod = 2, rate = 1, tid, level = 0.25, style = 'music' } = {}) {
+    this.style = style;
     this.payload = prepared.payload;
     this.meta = prepared.meta;
-    this.mode = mode;
-    this.ecc = ecc;
     this.tid = tid ?? (Math.random() * 65536) | 0;
-    this.seq = (Math.random() * 256) | 0; // random start: a restarted transfer never repeats recent seqs
-    this.counter = 0; // packets emitted; packet i goes to block i mod Z with ESI floor(i / Z)
+    this.T = PACKET_T;
+    this.level = level;
+    this.plan = blockPlan(this.payload.length, this.T);
+    const padded = new Uint8Array(this.plan.Kt * this.T);
+    padded.set(this.payload);
+    this.encs = this.plan.sizes.map((k, b) => {
+      const start = this.plan.starts[b] * this.T;
+      return new FountainEncoder(padded.subarray(start, start + k * this.T), this.T, fountainSeed(this.tid, b));
+    });
+    this.metaBody = encodeMeta(this.meta, this.T);
+    this.counter = 0; // data packets sent; packet i goes to block i mod Z with ESI floor(i / Z)
     this.frames = 0;
-    this.descriptors = 0; // descriptors sent: the next one goes in codeword mix32(count) mod m
-    this._configure(X, Y, true);
-  }
-
-  _configure(X, Y, fresh) {
-    const layout = makeLayout(X, Y);
-    if (fresh) {
-      const { n, nsym } = chooseCodeword(layout, this.mode, this.ecc);
-      this.n = n;
-      this.nsym = nsym;
-      this.T = packetDataSize(n, nsym);
-      if (this.T < MIN_T) throw new Error('code area too small');
-      this.plan = blockPlan(this.payload.length, this.T);
-      const padded = new Uint8Array(this.plan.Kt * this.T);
-      padded.set(this.payload);
-      this.encs = this.plan.sizes.map((k, b) => {
-        const start = this.plan.starts[b] * this.T;
-        return new FountainEncoder(padded.subarray(start, start + k * this.T), this.T, fountainSeed(this.tid, b));
-      });
-      this.metaBody = encodeMeta(this.meta, this.T);
-    }
-    this.layout = layout;
-    this.perFrame = codewordsPerFrame(layout, this.mode, this.n);
-    if (this.perFrame < 1) throw new Error('code area too small');
+    this.setSpeed({ mod, rate });
   }
 
   get K() {
     return this.plan.Kt;
   }
 
-  // Resizing keeps the codeword size (and thus the fountain stream) when possible.
-  resize(X, Y) {
-    if (X === this.layout.X && Y === this.layout.Y) return;
-    this._configure(X, Y, false);
+  /** Change modulation and code rate; receivers keep their progress (T does not change). */
+  setSpeed({ mod, rate }) {
+    if (!MODS[mod] || !RATES[rate]) throw new Error('unknown speed');
+    this.mod = mod;
+    this.rate = rate;
+    this.perFrame = frameLayout(mod, rate).m;
   }
 
-  // Change colour mode / ECC while keeping the packet size (so receivers keep their
-  // progress). Returns false if that is impossible and a new transfer is needed.
-  reconfigure({ mode, ecc }) {
-    const r = ECC_LEVELS[ecc];
-    const nsym = Math.max(4, 2 * Math.round(((this.T + PKT_OVERHEAD) * r) / (1 - r) / 2));
-    const n = this.T + PKT_OVERHEAD + nsym;
-    if (n > 255 || codewordsPerFrame(this.layout, mode, n) < 1) return false;
-    this.mode = mode;
-    this.ecc = ecc;
-    this.n = n;
-    this.nsym = nsym;
-    this.perFrame = codewordsPerFrame(this.layout, mode, n);
-    return true;
+  bytesPerSecond() {
+    return payloadRate(this.mod, this.rate);
   }
 
-  bytesPerFrame() {
-    return this.perFrame * this.T;
+  /** Seconds of sound for one pass of the file at the current speed (no loss). */
+  estimate() {
+    return (Math.ceil((this.K + 2) / this.perFrame) * FRAME_LEN) / 48000;
   }
 
-  nextFrame() {
-    const msgs = this.nextPackets();
-    const seq = this.seq;
-    this.seq = (this.seq + 1) & 255;
-    const cells = encodeFrameCells(this.layout, { mode: this.mode, n: this.n, nsym: this.nsym }, seq, msgs);
-    return { cells, layout: this.layout, seq };
-  }
-
-  // The packets (RS messages) of the next frame, without the visual layer (§10.2).
+  // The packets of the next frame. The descriptor goes in every other frame (every frame for a
+  // transfer of a few frames), in a slot that moves.
   nextPackets() {
-    const k = this.n - this.nsym;
-    const msgs = [];
     const m = this.perFrame;
-    // descriptor: every frame for tiny transfers, otherwise every 4th frame; its codeword
-    // moves, so that a corner hidden by glare cannot hide every copy
-    const metaAt = this.K <= 2 * m || this.frames % 4 === 0 ? mix32(this.descriptors++) % m : -1;
+    const k = this.T + PKT_OVERHEAD;
+    const metaAt = this.K <= 2 * m || this.frames % 2 === 0 ? mix32(this.frames) % m : -1;
     const Z = this.plan.Z;
+    const msgs = [];
     for (let i = 0; i < m; i++) {
       const msg = new Uint8Array(k);
       if (i === metaAt) {
@@ -175,11 +161,30 @@ export class Sender {
     this.frames++;
     return msgs;
   }
+
+  /** Samples of the next frame (48 kHz): FRAME_LEN + RAMP; the last RAMP overlap the next frame. */
+  nextFrame() {
+    const frame = this.frames;
+    const bits = encodeFrame(this.mod, this.rate, this.nextPackets());
+    const shape =
+      this.style === 'plain'
+        ? { pre: PREAMBLE_GAINS, data: () => GAINS }
+        : { pre: PREAMBLE_GAINS, data: (s) => dataGains(frame, s, this.mod) };
+    return modulateFrame({ mod: this.mod, rate: this.rate }, bits, this.level, shape);
+  }
+
+  /** Exactly FRAME_LEN samples of continuous sound: frames joined, their edges overlapped. */
+  nextChunk() {
+    const f = this.nextFrame();
+    if (this._tail) for (let i = 0; i < RAMP; i++) f[i] += this._tail[i];
+    this._tail = f.slice(FRAME_LEN);
+    return f.subarray(0, FRAME_LEN);
+  }
 }
 
 // Reference limits of a receiver (§11.4).
 export const RECEIVER_LIMITS = {
-  maxSize: 256 * 1024 * 1024, // bytes; a transfer with a larger payload or file is refused
+  maxSize: 32 * 1024 * 1024, // bytes; a transfer with a larger payload or file is refused
   maxKept: 4096, // data packets kept for each transfer before its descriptor arrives
   maxTransfers: 4, // transfer keys kept at the same time
 };
@@ -230,7 +235,7 @@ export class Receiver {
    * accepted, transfer over a limit).
    */
   async push(bytes) {
-    if (bytes.length < MIN_K || !packetIntact(bytes)) return 'discard';
+    if (bytes.length < PKT_OVERHEAD + MIN_T || !packetIntact(bytes)) return 'discard';
     const p = readPacket(bytes);
     let desc = null;
     if (p.meta) {
@@ -345,4 +350,37 @@ export class Receiver {
   }
 }
 
-export { MODES };
+/**
+ * Microphone to file: the listener (sound -> packets) and the transfer state machine.
+ * push() returns the frames read; poll progress() and result() for the transfer.
+ */
+export class AudioReceiver {
+  constructor(limits) {
+    this.listener = new Listener();
+    this.receiver = new Receiver(limits);
+    this.done = [];
+  }
+
+  async push(samples) {
+    const frames = this.listener.push(samples);
+    for (const f of frames) for (const p of f.packets) if (p.ok) await this.receiver.push(p.bytes);
+    if (frames.length) {
+      const r = await this.receiver.tryFinish();
+      if (r) this.done.push(r);
+    }
+    return frames;
+  }
+
+  /** The next finished file ({ name, bytes }) or checksum error ({ error, name }), or null. */
+  result() {
+    return this.done.shift() || null;
+  }
+
+  progress() {
+    return this.receiver.progress();
+  }
+
+  get stats() {
+    return this.listener.stats;
+  }
+}

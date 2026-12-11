@@ -2,7 +2,7 @@
 //
 // A frame is   [ preamble: CP | P | P ] [ header symbol ] [ D data symbols ]
 // Every symbol is CP + N samples at 48 kHz. Carriers are the FFT bins K0 .. K0+C-1
-// (1.5–7.5 kHz). Data is carried by the phase change of each carrier from one symbol
+// (1.5–9 kHz). Data is carried by the phase change of each carrier from one symbol
 // to the next (differential PSK), so the receiver needs no channel estimate: the
 // room, the speaker and the microphone only scale and rotate each carrier, and that
 // cancels between neighbouring symbols. The second P is the phase reference of the
@@ -17,11 +17,11 @@ export const N = Number(ENV.SONO_N || 4096); // FFT size (85.3 ms)
 export const CP = Number(ENV.SONO_CP || 1024); // cyclic prefix (21.3 ms): echoes up to this long cost nothing
 export const NS = N + CP; // samples per symbol
 export const K0 = (1500 * N) / FS; // first carrier: 1500 Hz
-export const C = (6000 * N) / FS; // carriers: 1500 Hz .. 7500 Hz
-export const D = Number(ENV.SONO_D || 12); // data symbols per frame
+export const C = (7500 * N) / FS; // carriers: 1500 Hz .. 9000 Hz (640 at N 4096)
+export const D = Number(ENV.SONO_D || 16); // data symbols per frame
 export const RAMP = 64; // raised-cosine edge of every symbol, overlapping the next symbol's CP
 export const PRE_LEN = CP + 2 * N; // preamble: CP + P + P
-export const FRAME_LEN = PRE_LEN + (1 + D) * NS; // 75776 samples, 1.579 s
+export const FRAME_LEN = PRE_LEN + (1 + D) * NS; // 96256 samples, 2.005 s
 export const BACKOFF = Number(ENV.SONO_BO || CP / 2); // receiver: the FFT window starts this many samples before the nominal body
 
 // Modulations: bits per carrier per symbol.
@@ -68,7 +68,7 @@ const HDR_WHITEN = (() => {
 })();
 
 // ---- header: 2 bytes, DBPSK, each bit on 8 carriers ------------------------------------
-// byte 0: version (2 bits, 0) | modulation (3 bits, 1..4: bits per carrier) | code rate (2 bits, 0..2) | reserved (1 bit, 0)
+// byte 0: version (2 bits, 0) | modulation (3 bits, 1..4: bits per carrier) | code rate (2 bits, 0..3) | reserved (1 bit, 0)
 // byte 1: CRC-8 (poly 0x07, init 0) of byte 0
 export const HDR_BITS = 16;
 
@@ -88,7 +88,7 @@ export function unpackHeader(b0, b1) {
   const version = b0 >>> 6;
   const mod = (b0 >>> 3) & 7;
   const rate = (b0 >>> 1) & 3;
-  if (version !== 0 || mod < 1 || mod > 4 || rate === 3 || b0 & 1) return null;
+  if (version !== 0 || mod < 1 || mod > 4 || b0 & 1) return null;
   return { mod, rate };
 }
 
@@ -110,12 +110,12 @@ const INV_GRAY = [1, 2, 3, 4].map((bits) => {
 // Real time-domain body (N samples) from carrier phases (radians), with the comfort gains.
 const _re = new Float64Array(N);
 const _im = new Float64Array(N);
-function body(phases, out) {
+function body(phases, out, gains = GAINS) {
   _re.fill(0);
   _im.fill(0);
   for (let q = 0; q < C; q++) {
     const k = K0 + q;
-    const a = GAINS[q];
+    const a = gains[q];
     _re[k] = a * Math.cos(phases[q]);
     _im[k] = a * Math.sin(phases[q]);
     _re[N - k] = _re[k];
@@ -150,8 +150,12 @@ function addSegment(out, at, bodyBuf, pre, len, scale) {
  * Samples of one frame: FRAME_LEN + RAMP floats (the last RAMP overlap the next frame).
  * `bits` holds frameBits(mod) coded bits (0/1), in carrier order: bit b of carrier q of
  * data symbol s is bits[(s * C + q) * bitsPerCarrier + b]. `level` is the output RMS.
+ * `shape` gives the carrier amplitudes: `pre` for the preamble and the header, `data(s)` for
+ * data symbol s (music.js); every set must have the power of GAINS.
  */
-export function modulateFrame({ mod, rate }, bits, level = 0.25) {
+export function modulateFrame({ mod, rate }, bits, level = 0.25, shape = null) {
+  const preG = shape ? shape.pre : GAINS;
+  const dataG = shape ? shape.data : () => GAINS;
   const nb = MODS[mod].bits;
   const M = 1 << nb;
   const out = new Float32Array(FRAME_LEN + RAMP);
@@ -159,12 +163,12 @@ export function modulateFrame({ mod, rate }, bits, level = 0.25) {
   const ph = new Float64Array(C);
   const buf = new Float64Array(N);
   for (let q = 0; q < C; q++) ph[q] = (PRE_PHASES[q] * Math.PI) / 2;
-  body(ph, buf);
+  body(ph, buf, preG);
   addSegment(out, 0, buf, CP, PRE_LEN, scale);
   let at = PRE_LEN;
   const hdr = packHeader({ mod, rate });
   for (let q = 0; q < C; q++) if (headerBit(hdr, q)) ph[q] += Math.PI;
-  body(ph, buf);
+  body(ph, buf, preG);
   addSegment(out, at, buf, CP, NS, scale);
   at += NS;
   const inv = INV_GRAY[nb - 1];
@@ -175,7 +179,7 @@ export function modulateFrame({ mod, rate }, bits, level = 0.25) {
       for (let b = 0; b < nb; b++) v = (v << 1) | bits[o + b];
       ph[q] += (inv[v] * 2 * Math.PI) / M;
     }
-    body(ph, buf);
+    body(ph, buf, dataG(s));
     addSegment(out, at, buf, CP, NS, scale);
     at += NS;
   }

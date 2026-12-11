@@ -1,9 +1,8 @@
-# Tests on every push and pull request: the conformance vectors and fuzz/property tests of both
-# implementations, their interoperability (JS <-> Rust/WASM, differential corpora), the native
-# app core, and the web app (src/website) in headless Chromium with a video file as its webcam.
+# Tests on every push and pull request: the protocol library (vectors, codes, transfer through
+# the simulated acoustic channel) and the web app (types, lint, unit tests, and headless
+# Chromium receiving a message from a fake microphone).
 name: Tests
 
-# main and pull requests; a release branch is cut from main, where its commit was tested
 on:
   push:
     branches: [main]
@@ -14,40 +13,15 @@ permissions:
   contents: read
 
 jobs:
-  test:
+  core:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: |
-            src/rust
-            src/app
-      - name: WebAssembly module
-        run: npm run build:wasm
-      - name: JavaScript (vectors, fuzz, transfer, camera model, JS <-> WASM)
+      - name: Protocol library (vectors, codes, transfer through the channel simulator)
         run: npm test
-      - name: Rust protocol crate (vectors, differential and fuzz tests, round trip)
-        working-directory: src/rust
-        run: cargo test --release
-      - name: Rust protocol crate, minimum Rust version
-        run: |
-          rustup toolchain install 1.73 --profile minimal
-          mkdir -p /tmp/msrv && cp -R src/rust/Cargo.toml src/rust/src src/rust/include /tmp/msrv/
-          cd /tmp/msrv && cargo +1.73 build --release --features ffi
-      - name: Native app core
-        working-directory: src/app
-        run: cargo test --release -p lumen-app
-      - name: Browser end to end (Chrome)
-        run: npm run test:browser
-        env:
-          CHROME: google-chrome
 
   website:
     runs-on: ubuntu-24.04
@@ -65,5 +39,5 @@ jobs:
         run: bun run check && bun run lint
       - name: Unit tests
         run: bun run test:unit -- --run
-      - name: Browser end to end (fake camera, both engines, both languages)
+      - name: Browser end to end (fake microphone, both languages)
         run: bunx playwright install --with-deps chromium && bunx playwright test

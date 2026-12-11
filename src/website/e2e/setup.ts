@@ -1,16 +1,28 @@
-// A transfer of 60 000 random bytes, rendered through the camera simulator (test/camera.js) into
-// a video that Chrome plays as its webcam. Made once; delete test/out/cam.y4m to make it again.
-import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync } from 'node:fs';
-import path from 'node:path';
-import { repo, camVideo } from '../playwright.config';
+// The fake microphone's sound: a text message at Normal speed through a small room, with noise
+// and a clock offset, after a second of room noise (Chrome loops the file).
+import { mkdirSync } from 'node:fs';
+import { micWav, repo, MESSAGE } from '../playwright.config';
 
-export default function setup() {
-	if (existsSync(camVideo) && existsSync(camVideo + '.src')) return;
-	mkdirSync(path.dirname(camVideo), { recursive: true });
-	execFileSync(
-		'node',
-		['test/make-y4m.js', camVideo, '60000', '1', '100', '170', '8', '1280', '720'],
-		{ cwd: repo, stdio: 'inherit' }
-	);
+export default async function setup() {
+	const core = (f: string) => import(`${repo}/src/core/${f}`);
+	const test = (f: string) => import(`${repo}/test/${f}`);
+	const { Sender, preparePayload, SPEEDS } = await core('transfer.js');
+	const { channel } = await test('channel.js');
+	const { writeWav } = await test('wav.js');
+	const bytes = new TextEncoder().encode(MESSAGE);
+	const tx = new Sender(await preparePayload(bytes, 'message.txt'), {
+		...SPEEDS.normal,
+		tid: 4242
+	});
+	const parts: Float32Array[] = [];
+	for (let i = 0; i < 6; i++) parts.push(tx.nextChunk());
+	const audio = new Float32Array(48000 + parts.reduce((a, p) => a + p.length, 0));
+	let at = 48000;
+	for (const p of parts) {
+		audio.set(p, at);
+		at += p.length;
+	}
+	const y = channel(audio, { rt60: 0.25, drr: 8, snr: 22, ppm: 45, lead: 0, seed: 9 });
+	mkdirSync(`${repo}/test/out`, { recursive: true });
+	writeWav(micWav, y);
 }

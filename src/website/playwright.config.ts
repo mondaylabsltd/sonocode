@@ -1,13 +1,13 @@
 import { defineConfig } from '@playwright/test';
 import path from 'node:path';
 
-// The receiver's camera is Chrome's fake camera playing a recorded transfer (e2e/setup.ts makes it).
+// The receiver's microphone is Chrome's fake microphone playing a recorded transfer
+// (e2e/setup.ts makes it: a message sent through the channel simulator of test/channel.js).
 export const repo = path.resolve(import.meta.dirname, '../..');
-export const camVideo = path.join(repo, 'test/out/cam.y4m');
+export const micWav = path.join(repo, 'test/out/mic.wav');
+export const MESSAGE = 'SonoCode e2e ✓ 用声音传文件 https://sonocode.link';
 
 export default defineConfig({
-	// vite preview, not wrangler dev: on its first start in a fresh checkout (every CI run),
-	// wrangler dev 4.153 stops answering after about 30 s. `bun run preview` is the Workers check.
 	webServer: {
 		command: 'bun run build && bunx vite preview --port 4173 --strictPort',
 		port: 4173,
@@ -22,8 +22,9 @@ export default defineConfig({
 		launchOptions: {
 			args: [
 				'--use-fake-device-for-media-stream',
-				`--use-file-for-fake-video-capture=${camVideo}`,
-				'--use-fake-ui-for-media-stream'
+				`--use-file-for-fake-audio-capture=${micWav}`,
+				'--use-fake-ui-for-media-stream',
+				'--autoplay-policy=no-user-gesture-required'
 			]
 		}
 	}
