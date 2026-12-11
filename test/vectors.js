@@ -1,4 +1,4 @@
-// Conformance vectors (docs/PROTOCOL.md §14). `node test/vectors.js` writes
+// Conformance vectors (docs/PROTOCOL.md §12). `node test/vectors.js` writes
 // test/vectors/sonocode-vectors.json; `--check` regenerates them and compares.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { mix32, Rng, crc32, crc16 } from '../src/core/util.js';
@@ -29,7 +29,7 @@ async function build() {
     crc16: { input: '123456789', value: crc16(ascii('123456789')) },
   };
 
-  // §8 packets and descriptors
+  // §6 packets and descriptors
   const meta = { flags: 1, payloadLength: 1000, fileSize: 2345, crc: 0xdeadbeef, name: 'notes-笔记.txt' };
   v.descriptor = { meta, payload: hex(encodeMeta(meta, PACKET_T)) };
   const desc = (mut, why) => {
@@ -49,7 +49,7 @@ async function build() {
   ];
   v.packet = { tid: 0xbeef, sbn: 3, esi: 513, meta: false, bytes: hex(packet(0xbeef, 3, 513, false, new Uint8Array(PACKET_T).fill(7))) };
 
-  // §9 fountain
+  // §7 fountain
   const K = 10;
   const T = 16;
   const data = Uint8Array.from({ length: K * T }, (_, i) => (i * 31 + 7) & 255);

@@ -38,19 +38,6 @@ pub fn crc16(data: &[u8]) -> u16 {
     crc
 }
 
-/// CRC-16/CCITT-FALSE over a sequence of bits (0/1), most significant first.
-pub fn crc16_bits(bits: &[u8]) -> u16 {
-    let mut crc: u16 = 0xffff;
-    for &bit in bits {
-        let top = ((crc >> 15) & 1) as u8 ^ bit;
-        crc <<= 1;
-        if top != 0 {
-            crc ^= 0x1021;
-        }
-    }
-    crc
-}
-
 /// The protocol hash ("lowbias32").
 #[inline]
 pub fn mix32(x: u32) -> u32 {

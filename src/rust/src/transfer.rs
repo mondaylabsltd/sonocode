@@ -1,4 +1,4 @@
-//! Sender (file -> packets -> ggwave messages) and Receiver (messages -> file), PROTOCOL §4–§8.
+//! Sender (file -> packets -> ggwave messages) and Receiver (messages -> file), PROTOCOL §4–§9.
 //!
 //! Every message on the air is a standard ggwave message ([`crate::ggwave`]). Two kinds:
 //! a short text (at most 140 bytes of UTF-8), as any ggwave app sends it; or a SonoCode packet,
@@ -217,7 +217,7 @@ impl Sender {
     }
 }
 
-/// Limits of a receiver (§11.4). The defaults are the reference values.
+/// Limits of a receiver (§9.4). The defaults are the reference values.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
     /// a transfer with a larger payload or file is refused (bytes)
@@ -234,7 +234,7 @@ impl Default for Limits {
     }
 }
 
-/// State of one transfer key (TID, T), §11.2.
+/// State of one transfer key (TID, T), §9.2.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
     Collecting,
@@ -243,7 +243,7 @@ pub enum State {
     Complete,
 }
 
-/// What the receiver did with a packet (§11.2).
+/// What the receiver did with a packet (§9.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     Discard,
@@ -292,7 +292,7 @@ impl Inbound {
         }
     }
 
-    /// Discard all state of the key (§11.2).
+    /// Discard all state of the key (§9.2).
     fn reset(&mut self) {
         let touched = self.touched;
         *self = Inbound::new(self.tid, self.t);
@@ -329,7 +329,7 @@ pub enum Finish {
     File { name: String, bytes: Vec<u8> },
     /// A plain ggwave text message.
     Message { bytes: Vec<u8> },
-    /// The file check failed (§11.3); the transfer starts again from new packets.
+    /// The file check failed (§9.3); the transfer starts again from new packets.
     ChecksumError,
 }
 
@@ -359,7 +359,7 @@ impl Receiver {
         let mut desc = None;
         if id.meta {
             if id.sbn != 0 || id.esi != 0 {
-                return Action::Discard; // reserved metadata (§8.3)
+                return Action::Discard; // reserved metadata (§6.3)
             }
             match parse_descriptor(data) {
                 Ok(d) => desc = Some(d),
@@ -383,7 +383,7 @@ impl Receiver {
                 if tr.desc_bytes == data {
                     return Action::Discard;
                 }
-                tr.reset(); // another transfer with the same key, or a wrong descriptor (§11.2)
+                tr.reset(); // another transfer with the same key, or a wrong descriptor (§9.2)
             }
             return accept(tr, d, data, &limits);
         }
@@ -427,7 +427,7 @@ impl Receiver {
     }
 
     /// Decode what can be decoded in the active transfer and, when every block is decoded,
-    /// do the file check (§11.3). A failed check resets the transfer.
+    /// do the file check (§9.3). A failed check resets the transfer.
     pub fn try_finish(&mut self) -> Option<Finish> {
         let key = self.active?;
         let tr = self.transfers.get_mut(&key)?;
@@ -471,7 +471,7 @@ impl Receiver {
     }
 }
 
-/// Accept a descriptor (§11.2): plan the blocks, refuse a transfer over the limits, or make
+/// Accept a descriptor (§9.2): plan the blocks, refuse a transfer over the limits, or make
 /// the decoders and give them the kept packets.
 fn accept(tr: &mut Inbound, d: Descriptor, bytes: &[u8], limits: &Limits) -> Action {
     let Some(plan) = block_plan(d.payload_length as u64, tr.t) else { return Action::Discard };

@@ -40,7 +40,7 @@ pub fn grouped(n: u64) -> String {
     out
 }
 
-/// A received file name comes from the sender (PROTOCOL §13): never a path, and without control
+/// A received file name comes from the sender (PROTOCOL §10): never a path, and without control
 /// or bidirectional-override characters (which can disguise an extension). Empty, `.` and `..`
 /// become "file".
 pub fn safe_name(name: &str) -> String {

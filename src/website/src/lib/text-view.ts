@@ -89,7 +89,7 @@ export function linkParts(text: string): { text: string; href?: string }[] {
 	return out;
 }
 
-// A received name comes from the sender (PROTOCOL §13): never a path, and without control or
+// A received name comes from the sender (PROTOCOL §10): never a path, and without control or
 // bidirectional-override characters (which can disguise an extension).
 export function safeName(name: string | null | undefined): string {
 	const clean = (name || '')

@@ -1,4 +1,4 @@
-//! Packets and the file descriptor (PROTOCOL §8), the same formats as Lumen Code's.
+//! Packets and the file descriptor (PROTOCOL §6), the same formats as Lumen Code's.
 
 use crate::util::crc16;
 
@@ -87,7 +87,7 @@ pub fn encode_descriptor(d: &Descriptor, t: usize) -> Vec<u8> {
     out
 }
 
-/// Why a descriptor is not valid (§8.4): the first rule that fails.
+/// Why a descriptor is not valid (§6.4): the first rule that fails.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DescriptorError {
     Version,
@@ -101,7 +101,7 @@ pub enum DescriptorError {
     Blocks,
 }
 
-/// Descriptor validity (§8.4). `data` is the T payload bytes of metadata packet 0.
+/// Descriptor validity (§6.4). `data` is the T payload bytes of metadata packet 0.
 pub fn parse_descriptor(data: &[u8]) -> Result<Descriptor, DescriptorError> {
     let t = data.len();
     if t < DESC_FIXED || data[0] != 1 {

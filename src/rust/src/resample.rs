@@ -1,5 +1,5 @@
-//! Windowed-sinc interpolation: undoing the clock offset of a frame, and converting a
-//! microphone stream that is not at 48 kHz.
+//! Windowed-sinc interpolation: converting between 48 kHz (all that ggwave sees and makes
+//! here) and a microphone or speaker running at another rate.
 
 use std::sync::OnceLock;
 

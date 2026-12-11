@@ -16,17 +16,6 @@ export function crc32(buf, crc = 0) {
   return ~crc >>> 0;
 }
 
-// CRC-16/CCITT-FALSE over a bit array (0/1 values), MSB-first.
-export function crc16bits(bits, len) {
-  let crc = 0xffff;
-  for (let i = 0; i < len; i++) {
-    const top = ((crc >>> 15) & 1) ^ bits[i];
-    crc = (crc << 1) & 0xffff;
-    if (top) crc ^= 0x1021;
-  }
-  return crc;
-}
-
 // CRC-16/CCITT-FALSE over bytes
 export function crc16(buf, len = buf.length) {
   let crc = 0xffff;

@@ -105,7 +105,7 @@ fn fixed_tables() -> (Huff, Huff) {
     (Huff::new(&l).unwrap(), Huff::new(&[5u8; 30]).unwrap())
 }
 
-/// Inflate raw DEFLATE data (PROTOCOL §9.1, §11.3): `data` must be exactly one stream, with
+/// Inflate raw DEFLATE data (PROTOCOL §7.1, §9.3): `data` must be exactly one stream, with
 /// no byte after its final block, and the output may not be longer than `limit` bytes
 /// (protection against bombs). The same rules as src/core/inflate.js.
 pub fn inflate(data: &[u8], limit: usize) -> Option<Vec<u8>> {

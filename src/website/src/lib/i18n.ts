@@ -46,9 +46,9 @@ const en = {
 	why1T: 'The sound of ggwave',
 	why1D:
 		'Six pure tones at a time between 1.9 and 6.4 kHz, no noise. Every sound is a standard ggwave message: a short text sent by SonoCode reaches any ggwave app, and SonoCode receives theirs.',
-	why2T: 'Faster than ggwave alone',
+	why2T: 'Files, not just messages',
 	why2D:
-		'Files and long texts go as fountain-coded packets of 128 bytes, one per message: up to 26 B/s, about twice ggwave’s own rate, and files of any size up to 32 MB.',
+		'Files and long texts go as fountain-coded packets of 128 bytes, one per message: up to 26 B/s, and files of any size up to 32 MB; a missed message is replaced by any later one.',
 	why3T: 'Survives a real room',
 	why3D:
 		'ggwave’s error correction in every message, and a fountain code across them: a missed message costs nothing, and the receiver can start at any time.',
@@ -75,7 +75,7 @@ const en = {
 	faq2A: 'It does not have to be. Moderate volume is enough when the devices are close.',
 	faq3Q: 'How big can a file be?',
 	faq3A:
-		'Up to 32 MB, but sound is slow: it is best for messages, links, keys, notes and small files. 1 KB takes about 40 seconds at Fast; a short message, two seconds.',
+		'Up to 32 MB, but sound is slow: it is best for messages, links, keys, notes and small files. 1 KB takes about a minute at Fast; a short message, two seconds.',
 	faq4Q: 'Can others hear it?',
 	faq4A:
 		'Anyone with a receiver in the same room can decode it, as with a QR code on a screen. Do not send secrets in a room with strangers.',
@@ -183,9 +183,9 @@ const zh: Dict = {
 	why1T: 'ggwave 的声音',
 	why1D:
 		'每次 6 个纯音，在 1.9–6.4 kHz 之间，没有噪声。每个声音都是标准的 ggwave 消息：SonoCode 发出的短消息，任何 ggwave 应用都能收到；它们发的，SonoCode 也能收。',
-	why2T: '比单用 ggwave 更快',
+	why2T: '不只是消息，还有文件',
 	why2D:
-		'文件和长文本拆成 128 字节的喷泉码数据包，每条消息一个：最高 26 B/s，大约是 ggwave 自身速度的两倍，文件最大 32 MB。',
+		'文件和长文本拆成 128 字节的喷泉码数据包，每条消息一个：最高 26 B/s，文件最大 32 MB；漏掉的消息由后面任何一条补上。',
 	why3T: '适应真实房间',
 	why3D: '每条消息自带 ggwave 的纠错，消息之间再用喷泉码：漏听一条也不损失，接收端随时都能开始。',
 	why4T: '单向、私密',
@@ -208,7 +208,7 @@ const zh: Dict = {
 	faq2A: '不必很大。设备靠近时，中等音量就够了。',
 	faq3Q: '文件能多大？',
 	faq3A:
-		'最大 32 MB，但声音很慢：最适合消息、链接、密钥、笔记和小文件。“快”档下 1 KB 大约 40 秒；一条短消息只要两秒。',
+		'最大 32 MB，但声音很慢：最适合消息、链接、密钥、笔记和小文件。“快”档下 1 KB 大约一分钟；一条短消息只要两秒。',
 	faq4Q: '别人能听到吗？',
 	faq4A: '同一房间里有接收端的人都能解码，就像屏幕上的二维码。不要在有陌生人的房间里传机密。',
 

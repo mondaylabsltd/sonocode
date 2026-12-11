@@ -21,16 +21,17 @@ bun run test:e2e     # Playwright, Chromium with a fake microphone
 
 ## Layout
 
-| Path                              | What                                                                    |
-| --------------------------------- | ----------------------------------------------------------------------- |
-| `src/routes/[[lang=lang]]/`       | the pages; `lang` is absent (English) or `zh`                           |
-| `src/lib/send/sender.svelte.ts`   | the sender: Web Audio playback without gaps, speed, sound style, volume |
-| `src/lib/recv/receiver.svelte.ts` | the receiver: microphone, AudioWorklet, worker, advice, result          |
-| `src/lib/recv/recv.worker.ts`     | decoding off the main thread (sound -> frames -> packets -> file)       |
-| `static/capture-worklet.js`       | the AudioWorklet that hands microphone samples to the worker            |
-| `src/lib/i18n.ts`                 | all text, both languages, and the page paths                            |
-| `src/lib/legal.ts`                | privacy policy and terms                                                |
-| `e2e/`                            | Chromium receives a message from a fake microphone; sender; home page   |
+| Path                              | What                                                                   |
+| --------------------------------- | ---------------------------------------------------------------------- |
+| `src/routes/[[lang=lang]]/`       | the pages; `lang` is absent (English) or `zh`                          |
+| `src/lib/send/sender.svelte.ts`   | the sender: Web Audio playback without gaps, speed, volume             |
+| `src/lib/send/send.worker.ts`     | the sender's ggwave messages, made off the page (`sound.ts` drives it) |
+| `src/lib/recv/receiver.svelte.ts` | the receiver: microphone, AudioWorklet, worker, result                 |
+| `src/lib/recv/recv.worker.ts`     | decoding off the main thread (sound -> ggwave messages -> file)        |
+| `static/capture-worklet.js`       | the AudioWorklet that hands microphone samples to the worker           |
+| `src/lib/i18n.ts`                 | all text, both languages, and the page paths                           |
+| `src/lib/legal.ts`                | privacy policy and terms                                               |
+| `e2e/`                            | Chromium receives a message from a fake microphone; sender; home page  |
 
 ## Notes
 

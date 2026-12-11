@@ -2,7 +2,7 @@
 
 import { crc16 } from './util.js';
 
-// Packet = one RS message of k bytes:
+// Packet = k = T + 7 bytes (in a ggwave message, after the byte 0xF5):
 //   [0..1]  transfer id (big-endian)
 //   [2..4]  M(1) | SBN(7) | ESI(16)     M = descriptor/metadata packet, SBN = source block
 //   [5..k-3] T = k-7 payload bytes
@@ -80,7 +80,7 @@ const UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const u32 = (d, o) => ((d[o] << 24) | (d[o + 1] << 16) | (d[o + 2] << 8) | d[o + 3]) >>> 0;
 
 /**
- * Descriptor validity (§8.4). `data` is the T payload bytes of metadata packet 0.
+ * Descriptor validity (§6.4). `data` is the T payload bytes of metadata packet 0.
  * Returns { descriptor } or { error } with the first failed rule: 'version', 'flags',
  * 'name-length', 'name-utf8', 'tlv', 'length' (L != F without compression), 'blocks' (Z > 128).
  * descriptor.records holds the TLV records ({ type, value }), known or not.

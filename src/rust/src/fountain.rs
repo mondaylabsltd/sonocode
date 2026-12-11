@@ -1,4 +1,4 @@
-//! Raptor-style fountain code (normative encoding, see PROTOCOL §9) and an inactivation
+//! Raptor-style fountain code (normative encoding, see PROTOCOL §7) and an inactivation
 //! decoder (peeling + GF(2) Gauss–Jordan on the inactive part).
 
 use crate::util::{is_prime, mix32, next_prime, xor_into, Rng};

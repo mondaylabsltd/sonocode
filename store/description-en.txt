@@ -1,24 +1,24 @@
 SonoCode — send files with sound.
 
-One device plays soft, chirping beeps; the other listens with its microphone and rebuilds the file, byte for byte. No Wi-Fi, no Bluetooth, no pairing, no account. Once installed, the app works fully offline.
+One device plays short runs of pure tones; the other listens with its microphone and rebuilds the message or file, byte for byte. No Wi-Fi, no Bluetooth, no pairing, no account. Once installed, the app works fully offline.
 
 SEND WHAT YOU NEED
-Choose a file or a picture, or type a message. Hold the receiving device near the speaker. Text opens in a reader with clickable links; pictures and files can be saved or shared. Files up to 32 MB; sound is best for messages, links, keys, notes and small files.
+Choose a file or a picture, or type a message. Hold the receiving device near the speaker. Text opens in a reader with clickable links; pictures and files can be saved or shared. Sound is slow: SonoCode is best for messages, links, passwords and small files. Files up to 32 MB.
 
-FAST, AND EASY ON THE EARS
-Up to 1.8 KB/s through the air, with five speeds from Robust to Max. Every one of 640 tones carries data, but their loudness is shaped into soft, pure beeps over a pentatonic scale, like a smart speaker pairing, each phrase opening with the SonoCode call. No shrill highs. Prefer music? Choose Genie, a slow, dreamy melody, or Chimes.
+A STANDARD SOUND, EASY ON THE EARS
+Every sound is a standard ggwave message: six pure tones at a time, between 1.9 and 6.3 kHz, with no hiss. A short message sent by SonoCode can be received by other ggwave apps, and SonoCode receives theirs. Three speeds, from Robust to Fast: files at up to about 26 bytes per second, and a short message in about two seconds.
 
 NOTHING TO MISS
-Start listening at any time. Every second of sound carries new data, so a missed moment costs nothing. The receiver shows the signal quality and tells you when the sender can go faster.
+Start listening at any time. A file goes as fountain-coded packets, so every message carries new data and a missed one costs nothing. The receiver shows the messages it hears and its progress.
 
 WORKS ACROSS DEVICES
 Between phones, computers and the free web version at sonocode.link.
 
 LOCAL PROCESSING
-The app makes no network connections and collects no data. The microphone is used only while you receive; nothing is recorded or uploaded. The protocol and source code are available under the MIT License.
+The app makes no network connections and collects no data. The microphone is used only while you receive; nothing is recorded or uploaded. The protocol and source code are available under the MIT License. The sound is made by ggwave, by Georgi Gerganov (MIT License).
 
 BEFORE YOU TRANSFER
-Sound is not private: anyone nearby with a receiver can decode it. Encrypt sensitive files first and check their source.
+Sound is not private: anyone nearby with a receiver can decode it, and any ggwave app can read a short message. Encrypt sensitive files first and check their source.
 
 Privacy: https://sonocode.link/privacy
 Support: hello@mondaylabs.ltd

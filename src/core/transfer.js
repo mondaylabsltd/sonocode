@@ -213,14 +213,14 @@ export class Sender {
   }
 }
 
-// Reference limits of a receiver (§11.4).
+// Reference limits of a receiver (§9.4).
 export const RECEIVER_LIMITS = {
   maxSize: 32 * 1024 * 1024, // bytes; a transfer with a larger payload or file is refused
   maxKept: 4096, // data packets kept for each transfer before its descriptor arrives
   maxTransfers: 4, // transfer keys kept at the same time
 };
 
-// State of one transfer key (TID, T), §11.2: 'collecting', 'receiving', 'refused' or 'complete'.
+// State of one transfer key (TID, T), §9.2: 'collecting', 'receiving', 'refused' or 'complete'.
 class Inbound {
   constructor(tid, T) {
     this.tid = tid;
@@ -261,7 +261,7 @@ export class Receiver {
 
   /**
    * Give one packet (k bytes, the message of a codeword) to the transfer state machine.
-   * Returns the action of §11.2: 'discard', 'keep' (kept until the descriptor arrives),
+   * Returns the action of §9.2: 'discard', 'keep' (kept until the descriptor arrives),
    * 'add' (given to a block decoder), 'accept' (descriptor accepted) or 'refuse' (descriptor
    * accepted, transfer over a limit).
    */
@@ -270,7 +270,7 @@ export class Receiver {
     const p = readPacket(bytes);
     let desc = null;
     if (p.meta) {
-      if (p.sbn !== 0 || p.esi !== 0) return 'discard'; // reserved metadata (§8.3)
+      if (p.sbn !== 0 || p.esi !== 0) return 'discard'; // reserved metadata (§6.3)
       const r = parseDescriptor(p.data);
       if (r.error) return 'discard';
       desc = r.descriptor;
@@ -292,7 +292,7 @@ export class Receiver {
     if (desc) {
       if (tr.descBytes) {
         if (sameBytes(tr.descBytes, p.data)) return 'discard';
-        tr.reset(); // another transfer with the same key, or a wrong descriptor (§11.2)
+        tr.reset(); // another transfer with the same key, or a wrong descriptor (§9.2)
       }
       return this._accept(tr, desc, p.data.slice());
     }
@@ -347,7 +347,7 @@ export class Receiver {
 
   /**
    * Decode what can be decoded in the active transfer and, when every block is decoded,
-   * do the file check (§11.3). Returns { name, bytes } once, { error: 'checksum', name }
+   * do the file check (§9.3). Returns { name, bytes } once, { error: 'checksum', name }
    * when the check fails (the transfer then starts again), or null.
    */
   async tryFinish() {

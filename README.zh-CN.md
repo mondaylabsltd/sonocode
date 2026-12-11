@@ -1,33 +1,41 @@
 # SonoCode
 
-用声音传文件。发送端用扬声器播放文件，接收端用麦克风收听，逐字节还原。不需要网络、配对，也没有回传信道：接收端随时可以开始，漏听一两秒也不损失任何东西。
+用声音传消息和文件。发送端用扬声器播放，接收端用麦克风收听，逐字节还原。不需要网络、配对，也没有回传信道：接收端随时可以开始，漏听一段声音也不损失任何东西。
+
+每个声音都是一条标准的 [ggwave](https://github.com/ggerganov/ggwave) 消息。ggwave 由 Georgi Gerganov 开发（MIT 许可证），是 SonoCode 的物理层；SonoCode 在它之上为文件加了一层数据包和喷泉码。
 
 [English](README.md) · [协议规范](docs/PROTOCOL.zh-CN.md) · [测试向量](test/vectors/sonocode-vectors.json) · <https://sonocode.link>
 
 ## 听起来像什么
 
-像智能音箱配网，不像调制解调器。640 个子载波每一个都在传数据，但它们的响度经过编排。默认的**声波**音色就是数据的声音：每个符号一声纯净的“滴”（每秒约九声），在 1.8–4.4 kHz 的 A 大调五声音阶上跳动，夹着低音区的“咕噜”颤音和双音，衬着轻柔的空五度；每段两秒的乐句都以同一个上行的三音 A6–E7–A7 开头，这就是 SonoCode 的标志音。它不降低速度：每档速度需要的信号与精灵相同，或低至多 0.8 dB（规范附录 C）。**精灵**音色是一段舒缓、像铃声一样的五声音阶旋律（每秒约五个音，音区偏低），衬着每两秒变换一次的温暖、梦幻的和弦：Am(add9)、Fmaj7、C(add9)、G6。频谱每倍频程下降 6 dB，在人耳最敏感处再压低，9 kHz 以上没有声音；相邻符号之间交叉淡化，开始和停止都有淡入淡出。**风铃**更明亮（轻快的大调琶音）；**朴素**是轻柔的沙沙声，传得稍远一些。接收端不关心用哪种：音色完全由发送端决定。试听样本在 [`samples/`](samples)；首页的“试听”用真实编码器现场生成。
+就是 ggwave 的声音：一串串短促的纯音，每次 6 个，在 1.9–6.3 kHz 之间，底下没有噪声。每条消息以一个 16 音的标记开始和结束（各约三分之一秒），消息之间留 0.1 s 静音。三档速度用的是同样的音调，只是每组音调的时长不同（192、128 或 64 ms）。
+
+试听样本在 [`samples/`](samples)：`robust.mp3`、`normal.mp3` 和 `fast.mp3`，分别是三档速度下 10 秒的文件传输，由真实编码器生成（`node test/tools/samples.js`）。
+
+## 消息与文件
+
+- **短文本**（不超过 140 字节的 UTF-8）作为一条普通 ggwave 消息发送，重复播放直到你停止。它和任何 ggwave 应用发出的消息完全一样，所以其他 ggwave 应用能收到；它们发的文本，SonoCode 也能收。“快”档下 30 字节的文本约需 1.7 s。
+- **文件或较长的文本**拆成 128 字节的喷泉码数据包，每条 ggwave 消息一个（加上包头、CRC 和标记字节 0xF5 共 136 字节）。每条消息都带着新数据：漏听一条也不损失，接收端随时可以开始。文件最大 32 MB，但声音很慢：SonoCode 最适合消息、链接、密码和小文件。
 
 ## 速度
 
-| 档位 | 调制 | 有效速率 | 适用场景 |
-|---|---|---|---|
-| 稳健 | DBPSK，码率 1/2 | 251 B/s | 很吵的环境，或距离一米以上 |
-| 标准 | DQPSK，码率 2/3 | 670 B/s | 有噪音的房间，手机靠近扬声器 |
-| 快（默认） | D8PSK，码率 2/3 | 1089 B/s | 多数房间，手机靠近扬声器 |
-| 极快 | D16PSK，码率 3/4 | 1676 B/s | 安静房间，两台设备并排 |
-| 极限 | D16PSK，码率 5/6 | 1843 B/s | 安静的桌面，相距一掌 |
+| 档位 | ggwave 协议 | 文件速率 | 30 字节文本 | 适用场景 |
+|---|---|---|---|---|
+| 稳健 | Normal | 9.65 B/s | 3.7 s | 嘈杂的房间，或距离一米以上 |
+| 标准 | Fast | 14.06 B/s | 2.7 s | 多数房间 |
+| 快（默认） | Fastest | 25.9 B/s | 1.7 s | 两台设备靠近时 |
 
-接收端自动识别发送速度，信号够好时会提示可以更快。发送端在传输中途换档，接收端不丢进度。一条短消息一帧（2 秒）送达。文件最大 32 MB。
+文件速率按每条包消息的 128 个载荷字节计算；文件描述符占九条消息中的一条。一个 600 字节的文件在“快”档下需要 6 条消息，约 30 秒。接收端能识别全部三档速度；发送端在传输中途换档，接收端不丢进度。
 
 ## 原理
 
-1. 文件可选 DEFLATE 压缩，切成 168 字节的源符号。类 Raptor 喷泉码由它们生成无穷无尽的新数据包，任意约 K + 2 个包即可还原。
-2. 每帧携带若干数据包：Reed–Solomon 码字，字节交织，再用 Wi-Fi 和 DVB 使用的 K = 7 卷积码编码（码率 1/2 到 5/6），由比特交织器打散到整帧。
-3. 比特调制 1.5–9 kHz 之间的 640 个子载波（OFDM，48 kHz，85 ms 符号加 21 ms 循环前缀吸收回声），采用时间方向的差分相移键控：房间、扬声器、麦克风的影响在相邻符号之间抵消，不需要信道估计。
-4. 每帧以两个相同的符号开头，经过任何回声后仍保持周期性，所以在任何房间都能被找到。接收端随后跟踪定时（手在移动）和两台设备的时钟差（重采样），按实测质量给每个子载波加权，用软判决译码。
+1. 能放进一条 ggwave 消息的短文本原样发送。
+2. 其他内容可选 DEFLATE 压缩，切成 128 字节的源符号。类 Raptor 喷泉码由它们生成无穷无尽的新数据包，任意约 K + 2 个包即可还原 K 个符号的文件。
+3. 每个数据包（传输 ID、块号和符号号、128 字节、CRC-16）前面加字节 0xF5。这个字节从不出现在 UTF-8 中，所以接收端看首字节就能区分数据包和文本。文件描述符（名称、大小、CRC-32）以同样方式发送，位于第一条消息，此后每九条一次。
+4. ggwave 把每条消息变成声音：开始标记；长度和带 Reed–Solomon 校验的字节，每次 3 个字节，表现为 6 个音调；结束标记。全程 48 kHz；其他采样率由各平台自行转换。
+5. 接收端解码 ggwave 消息，显示普通文本，把数据包交给喷泉解码器，文件通过 CRC-32 校验后交付。
 
-[协议规范](docs/PROTOCOL.zh-CN.md) 给出全部细节、参考接收端和实测门限。
+[协议规范](docs/PROTOCOL.zh-CN.md) 给出全部细节和实测结果。
 
 ## 试用
 
@@ -42,7 +50,7 @@ bun run build          # 预渲染页面和 Cloudflare Worker
 
 ## 原生 App
 
-iPhone、Android 和桌面端（macOS、Windows、Linux）共用一个 Rust 核心（[`src/app`](src/app)，基于协议的 [Rust 实现](src/rust)）；各平台外壳只负责绘制界面、驱动扬声器和麦克风（[接口约定](src/app/SHELLS.md)）。
+iPhone、Android 和桌面端（macOS、Windows、Linux）共用一个 Rust 核心（[`src/app`](src/app)，基于协议的 [Rust 实现](src/rust)）；各平台外壳只负责绘制界面、驱动扬声器和麦克风（[接口约定](src/app/SHELLS.md)）。Rust crate 用 `cc` 编译 ggwave 的 C++ 代码（[`third_party/ggwave`](third_party/ggwave)），所以各 App 需要链接 C++ 标准库：iOS 上是 libc++（在 [`src/ios/SonoCoreKit/Package.swift`](src/ios/SonoCoreKit/Package.swift) 中声明），Android 上是 NDK 的静态 libc++。
 
 | App | 外壳 | 构建与运行 | 说明 |
 |---|---|---|---|
@@ -52,34 +60,62 @@ iPhone、Android 和桌面端（macOS、Windows、Linux）共用一个 Rust 核�
 
 ## 在你的项目中使用
 
-协议库是 [`src/core`](src/core)：纯 ES 模块，无依赖，无需构建，可在浏览器、Node、Deno、Bun 中运行。
+协议库是 [`src/core`](src/core)：纯 ES 模块，无需构建。它唯一的依赖是 ggwave 官方的 WebAssembly 构建，内置在 [`src/core/vendor/ggwave.js`](src/core/vendor/ggwave.js) 中，模块已嵌入，不会联网下载。可在浏览器、Node、Deno、Bun 中运行。
 
 ```js
 import { Sender, AudioReceiver, preparePayload, SPEEDS } from './src/core/transfer.js';
 
-// 发送端：48 kHz 单声道采样，每次一帧（2 秒），无限循环
-const tx = new Sender(await preparePayload(bytes, 'notes.txt'), { ...SPEEDS.fast, style: 'genie' });
+// 发送端：48 kHz 单声道采样，每次一条 ggwave 消息（加 0.1 s 静音），无限循环。
+// 传入 { message: true } 时，不超过 140 字节的文本作为一条普通 ggwave 消息发送。
+const tx = new Sender(await preparePayload(bytes, 'notes.txt', { message: false }), SPEEDS.fast);
 const chunk = tx.nextChunk(); // Float32Array，首尾相接地播放
 
 // 接收端：送入任意长度的 48 kHz 麦克风采样
 const rx = new AudioReceiver();
 await rx.push(samples);
-const file = rx.result(); // 文件完整且校验通过时返回一次 { name, bytes }
+const got = rx.result(); // 文件完整且校验通过时返回一次 { name, bytes }；
+                         // 普通文本返回 { name: 'message.txt', bytes, message: true }；
+                         // 文件校验失败时返回 { error: 'checksum', name }
+rx.free();               // ggwave 最多只保留几个实例：用完的接收端要释放
 ```
 
-所有集成都要遵守（协议 §11–§12）：保留接收端的资源上限；不要把收到的文件名当作路径；把内容当作来源不明的文件处理。
+`preparePayload` 会加载 ggwave，所以要在它之后再创建 `Sender`。所有集成都要遵守（协议 §9–§10）：保留接收端的资源上限；不要把收到的文件名当作路径；把内容（包括普通文本）当作来源不明的内容处理。
+
+## 仓库结构
+
+```
+docs/PROTOCOL.zh-CN.md           协议规范（英文：docs/PROTOCOL.md）
+third_party/ggwave/              ggwave，Georgi Gerganov 著（MIT）：提交 060aec7 的 C++ 库
+src/core/                        JavaScript 参考实现
+  ggwave.js                        物理层：编码一条消息、流式解码器，48 kHz
+  vendor/ggwave.js                 ggwave 官方 WebAssembly 构建（npm ggwave 0.4.0）
+  transfer.js                      消息、发送端、接收端状态机、AudioReceiver、速度
+  packet.js, fountain.js           数据包和文件描述符、喷泉码
+  inflate.js                       带输出上限的原始 DEFLATE 解压
+  resample.js                      采样率转换，用于不是 48 kHz 的麦克风
+  util.js                          CRC-32、CRC-16、mix32、Rng
+src/rust/                        Rust 实现（编译 third_party/ggwave），与 src/core 逐位一致
+src/app/                         原生 App 共用的核心（状态机、音频运行时、uniffi）
+src/ios/ src/android/ src/desktop/   各平台外壳（SwiftUI、Jetpack Compose、GPUI）
+src/website/                     网页版（SvelteKit，Cloudflare）：首页、发送、接收，中英文
+samples/                         robust.mp3、normal.mp3、fast.mp3：三档速度下的文件传输
+test/                            测试向量、喷泉码和传输测试、声学信道模拟器、
+                                 JS <-> Rust、空中测试（macOS）、冲激响应测量
+```
 
 ## 测试
 
 ```sh
-npm test                 # 向量、Reed–Solomon、喷泉码、传输、经信道模拟器的物理层
-node test/phy-sim.js     # 每种调制经过每种模拟信道（房间、噪声、时钟偏差、突发噪声）
-node test/thresholds.js  # 每档速度需要的信噪比
-node test/air.js 8       # 在 Mac 上真实空中测试：自己的扬声器到自己的麦克风
-node test/air-file.js fast 20000 bin   # 空中传一个完整文件
+npm test                               # 向量、喷泉码、经信道模拟器的传输、JS <-> Rust
+node test/air-file.js fast 600         # 在 Mac 上空中传一个 600 字节的文件：自己的扬声器到自己的麦克风
+node test/air-file.js fast "Hello"     # 空中传一条短文本，作为一条普通 ggwave 消息
+node test/tools/samples.js             # 生成 samples/*.mp3（需要 ffmpeg）
+cd src/rust && cargo test --release    # 用测试向量检验 Rust 实现
 cd src/website && bun run test:e2e     # Chromium 用虚拟麦克风接收
 ```
 
+空中测试会用 `test/tools/record.swift` 构建录音工具。
+
 ## 许可证
 
-MIT。数据包、描述符和喷泉码层来自同一作者的屏幕到相机协议 [Lumen Code](https://lumencode.link)。
+MIT。物理层是 Georgi Gerganov 的 [ggwave](https://github.com/ggerganov/ggwave)，MIT 许可证（[`third_party/ggwave/LICENSE`](third_party/ggwave/LICENSE)；其中 Mike Lubinets 的 Reed–Solomon 代码另附自己的 MIT 许可证）。数据包、描述符和喷泉码层来自同一作者的屏幕到相机协议 [Lumen Code](https://lumencode.link)。

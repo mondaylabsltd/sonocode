@@ -1,7 +1,5 @@
-// Windowed-sinc interpolation, for two jobs:
-//  - undo the clock offset between the two devices before a frame is demodulated (the
-//    stretch would otherwise leak each carrier into its neighbours);
-//  - convert a microphone stream that is not at 48 kHz.
+// Windowed-sinc interpolation: converting between 48 kHz (all that ggwave sees and makes here)
+// and a microphone or speaker running at another rate.
 
 const TAPS = 16; // either side
 const PHASES = 256; // table resolution between samples

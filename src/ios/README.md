@@ -1,6 +1,6 @@
 # SonoCode for iOS
 
-A SwiftUI shell over the [shared Rust core](../app/SHELLS.md). One iPhone plays a file as sound through its loudspeaker; another listens with its microphone and rebuilds it. The shell shows the core's view model, performs the operations the core asks for (speaker, microphone, pickers, save / share, haptics) and runs the two audio paths. Everything else (what to show, every string, the modem itself) is decided in Rust and is the same on Android and the desktop. The contract between the core and the shells is [`src/app/SHELLS.md`](../app/SHELLS.md).
+A SwiftUI shell over the [shared Rust core](../app/SHELLS.md). One iPhone plays a file as sound through its loudspeaker; another listens with its microphone and rebuilds it. The shell shows the core's view model, performs the operations the core asks for (speaker, microphone, pickers, save / share, haptics) and runs the two audio paths. Everything else (what to show, every string, the sound itself: standard ggwave messages) is decided in Rust and is the same on Android and the desktop. The contract between the core and the shells is [`src/app/SHELLS.md`](../app/SHELLS.md).
 
 ## Requirements
 
@@ -60,4 +60,4 @@ scripts/sim.sh "nav:receive;loopfile:8000;listen"              # an 8000-byte fi
 scripts/sim.sh "lang"                                          # switch the language (it is kept)
 ```
 
-Commands: `nav`, `lang`, `tab`, `text`, `sendtext`, `demo:<bytes>`, `file:<name>:<bytes>`, `json`, `image`, `play`, `close`, `speed`, `style`, `volume`, `listen`, `stop`, `again`, `loop:<text>`, `loopjson`, `loopfile:<bytes>`, `loopimage`, `wait:<s>`, `snap:<name>` (screenshot to Documents), `dump`, `keep` (the received file to Documents), `event:<json>`. On a phone, `scripts/run.sh "<script>"` sets `SONO_SCRIPT` only: sound and microphone are real there.
+Commands: `nav`, `lang`, `tab`, `text`, `sendtext`, `demo:<bytes>`, `file:<name>:<bytes>`, `json`, `image`, `play`, `close`, `speed`, `volume`, `listen`, `stop`, `again`, `loop:<text>`, `loopjson`, `loopfile:<bytes>`, `loopimage`, `wait:<s>`, `snap:<name>` (screenshot to Documents), `dump`, `keep` (the received file to Documents), `event:<json>`. On a phone, `scripts/run.sh "<script>"` sets `SONO_SCRIPT` only: sound and microphone are real there.

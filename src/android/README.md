@@ -68,7 +68,7 @@ adb shell am start -n ltd.mondaylabs.sonocode/com.shelchin.sonocode.MainActivity
 
 | Command | Effect |
 |---|---|
-| `nav:<home\|send\|receive>`, `lang`, `tab:<file\|text>`, `text:<message>`, `sendtext`, `demo:<bytes>[:<name>]`, `json`, `image`, `play`, `close`, `speed:<id>`, `style:<id>`, `volume:<0..1>`, `listen`, `stop`, `again`, `event:<json>` | drive the app as a person would |
+| `nav:<home\|send\|receive>`, `lang`, `tab:<file\|text>`, `text:<message>`, `sendtext`, `demo:<bytes>[:<name>]`, `json`, `image`, `play`, `close`, `speed:<robust\|normal\|fast>`, `volume:<0..1>`, `listen`, `stop`, `again`, `event:<json>` | drive the app as a person would |
 | `capture:<seconds>` | stops the speaker and pulls that much of the sender's sound from the core into memory (nothing is played) |
 | `loopback` | starts listening with the captured sound in place of the microphone (fed at twice real time): a whole transfer, received and shown, with no sound at all |
 | `wait:<seconds>`, `dump` (view model to `files/view.json`), `watch:<seconds>` (the receiver's numbers each second, tag `sono-watch`) | timing and inspection |

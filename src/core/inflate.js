@@ -1,6 +1,6 @@
 // Raw DEFLATE (RFC 1951) decompression with an output limit. The same rules as the Rust
 // inflater (src/rust/src/deflate.rs), so that both receivers accept the same payloads
-// (PROTOCOL §11.3): the payload is exactly one stream, nothing may follow its final block,
+// (PROTOCOL §9.3): the payload is exactly one stream, nothing may follow its final block,
 // and the output may not exceed the size in the descriptor.
 
 const LBASE = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258];
