@@ -8,6 +8,8 @@
 		"binding": "ASSETS",
 		"directory": ".svelte-kit/cloudflare"
 	},
+	// the site: Cloudflare creates the DNS record of the custom domain
+	"routes": [{ "pattern": "sonocode.link", "custom_domain": true }],
 	"workers_dev": true,
 	"preview_urls": true
 }
