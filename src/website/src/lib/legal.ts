@@ -35,8 +35,8 @@ const en: Legal = {
 			{
 				h: 'Files and sound stay on your devices',
 				p: [
-					`${COMPANY} provides SonoCode at sonocode.link. Files, text and microphone sound are processed in your browser and are never uploaded to our servers. We do not record the microphone, keep audio, or provide cloud storage or file recovery.`,
-					'The microphone is used only while the Receive page is listening, and only after you allow it. The speaker plays the data you choose to send. Received files are saved where you choose.'
+					`${COMPANY} provides SonoCode at sonocode.link and its iPhone, Android and desktop apps. Files, text and microphone sound are processed on your device (in the browser or in the app) and are never uploaded to our servers. We do not record the microphone, keep audio, or provide cloud storage or file recovery.`,
+					'The microphone is used only while the Receive screen is listening, and only after you allow it. The speaker plays the data you choose to send. Received files are saved where you choose. The apps make no network connections and contain no analytics or advertising.'
 				]
 			},
 			{
@@ -73,7 +73,7 @@ const en: Legal = {
 			{
 				h: 'About the tool',
 				p: [
-					`${COMPANY} provides the SonoCode website. It transfers files from one device’s speaker to another device’s microphone. By using it you accept these terms; if you do not agree, stop using it. The source code is available under the [MIT License](${LICENSE}); these terms do not change that licence.`
+					`${COMPANY} provides the SonoCode website and apps. They transfer files from one device’s speaker to another device’s microphone. By using it you accept these terms; if you do not agree, stop using it. The source code is available under the [MIT License](${LICENSE}); these terms do not change that licence.`
 				]
 			},
 			{
@@ -125,8 +125,8 @@ const zh: Legal = {
 			{
 				h: '文件和声音留在你的设备上',
 				p: [
-					`${COMPANY} 提供 sonocode.link 上的 SonoCode。文件、文字和麦克风声音在你的浏览器中处理，不会上传到我们的服务器。我们不录音、不保存音频，也不提供云存储或文件恢复。`,
-					'麦克风只在“接收”页面收听时、并在你允许之后使用。扬声器播放你选择发送的数据。收到的文件保存在你选择的位置。'
+					`${COMPANY} 提供 sonocode.link 上的 SonoCode 及其 iPhone、Android 和桌面应用。文件、文字和麦克风声音在你的设备上（浏览器或应用中）处理，不会上传到我们的服务器。我们不录音、不保存音频，也不提供云存储或文件恢复。`,
+					'麦克风只在“接收”界面收听时、并在你允许之后使用。扬声器播放你选择发送的数据。收到的文件保存在你选择的位置。应用不联网，不含统计或广告。'
 				]
 			},
 			{
@@ -162,7 +162,7 @@ const zh: Legal = {
 			{
 				h: '关于本工具',
 				p: [
-					`${COMPANY} 提供 SonoCode 网站，用一台设备的扬声器和另一台设备的麦克风传文件。继续使用表示接受本条款；如不同意，请停止使用。源代码按 [MIT 许可证](${LICENSE}) 开放，本条款不改变该许可证。`
+					`${COMPANY} 提供 SonoCode 网站和应用，用一台设备的扬声器和另一台设备的麦克风传文件。继续使用表示接受本条款；如不同意，请停止使用。源代码按 [MIT 许可证](${LICENSE}) 开放，本条款不改变该许可证。`
 				]
 			},
 			{

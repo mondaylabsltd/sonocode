@@ -1,25 +1,25 @@
-Lumen Code — send files without internet.
+SonoCode — send files with sound.
 
-Move files and text between a screen and a camera. No shared network, pairing or account is needed. Once installed, the app works fully offline.
+One device plays a soft, dreamy melody; the other listens with its microphone and rebuilds the file, byte for byte. No Wi-Fi, no Bluetooth, no pairing, no account. Once installed, the app works fully offline.
 
 SEND WHAT YOU NEED
-Choose a file or type text on one device. Point the receiving phone at its screen. View received text and images, then save or share them. Suitable for documents, photos and configuration files; individual files can be up to 256 MiB.
+Choose a file or a picture, or type a message. Hold the receiving device near the speaker. Text opens in a reader with clickable links; pictures and files can be saved or shared. Files up to 32 MB; sound is best for messages, links, keys, notes and small files.
 
-MADE FOR REGULAR USE
-The phone app typically receives faster than the web version. Clear progress and live speed show how the transfer is going. Missed frames do not mean starting over: keep scanning to collect more data.
+FAST, AND EASY ON THE EARS
+Up to 1.8 KB/s through the air, with five speeds from Robust to Max. Every one of 640 tones carries data, but their loudness is shaped into music: a slow, bell-like melody over warm chords. No shrill highs, no beeps.
+
+NOTHING TO MISS
+Start listening at any time. Every second of sound carries new data, so a missed moment costs nothing. The receiver shows the signal quality and tells you when the sender can go faster.
 
 WORKS ACROSS DEVICES
-Transfer between phones, computers and the free web version at lumencode.link. Useful when devices cannot share a network or USB connection.
-
-ONE PURCHASE
-No subscription, advertising or in-app purchases. Final pricing is shown by the store.
+Between phones, computers and the free web version at sonocode.link.
 
 LOCAL PROCESSING
-The app makes no network connections and collects no data. Files and camera images are processed on your device. The protocol and source code are available under the MIT License.
+The app makes no network connections and collects no data. The microphone is used only while you receive; nothing is recorded or uploaded. The protocol and source code are available under the MIT License.
 
 BEFORE YOU TRANSFER
-The displayed code is not encrypted or authenticated. Encrypt sensitive files first and check their source. The code changes colour as often as the screen refreshes (up to 60 times a second on most screens, 120 on fast ones); do not look at it if you are sensitive to flashing light. The app asks for confirmation before the first playback.
+Sound is not private: anyone nearby with a receiver can decode it. Encrypt sensitive files first and check their source.
 
-Privacy: https://lumencode.link/privacy
+Privacy: https://sonocode.link/privacy
 Support: hello@mondaylabs.ltd
-Source: https://github.com/mondaylabsltd/lumen-code
+Source: https://github.com/mondaylabsltd/sonocode
