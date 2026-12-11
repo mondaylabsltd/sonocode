@@ -1,10 +1,10 @@
-# Lumen Code for Android
+# SonoCode for Android
 
-A Jetpack Compose shell over the [shared Rust core](../app/README.md). It shows the core's view model, performs the operations the core asks for and passes it camera frames. Everything else (what to show, when to scan, every string) is decided in Rust and is the same on iOS and the desktop.
+A Jetpack Compose shell over the [shared Rust core](../app/README.md), following the shell contract in [`src/app/SHELLS.md`](../app/SHELLS.md). It draws the core's view model, performs the operations the core asks for, and runs the two audio paths: the speaker (what the core plays) and the microphone (what the core listens to). Everything else (what to show, when to play or listen, every string) is decided in Rust and is the same on iOS and the desktop.
 
 ## Requirements
 
-- JDK 17 or later (Android Studio's bundled JBR works), Android SDK 36 with an NDK
+- JDK 17 or later (Android Studio's bundled JBR works: `JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"`), Android SDK 36 with an NDK
 - Rust with the Android targets and [cargo-ndk](https://github.com/bbqsrc/cargo-ndk):
   ```sh
   rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
@@ -12,7 +12,7 @@ A Jetpack Compose shell over the [shared Rust core](../app/README.md). It shows 
   ```
 - A device with Android 10 (API 29) or later
 
-Gradle builds the Rust core: the `cargoBuild` task runs `scripts/build-core.sh` and is up to date when nothing under `src/app` or `src/rust` has changed. Pass `-PlumenSkipRust` to skip it when only Kotlin changed.
+Gradle builds the Rust core: the `cargoBuild` task runs `scripts/build-core.sh` (crate `sono-ffi` in `src/app` → `libsono_ffi.so` for each ABI, and the uniffi Kotlin bindings, package `uniffi.sono_ffi`) and is up to date when nothing under `src/app` or `src/rust` has changed. Pass `-PsonoSkipRust` to skip it when only Kotlin changed.
 
 ## Build and run
 
@@ -22,60 +22,67 @@ Gradle builds the Rust core: the `cargoBuild` task runs `scripts/build-core.sh` 
 ./gradlew :app:assembleRelease   # release
 ```
 
+The application id is `ltd.mondaylabs.sonocode`; the Kotlin packages are `com.shelchin.sonocode…`.
+
 | Build type | Use |
 |---|---|
 | `debug` | Development. The build is debuggable, so ART interprets much of the UI and checks every JNI call; the interface and every call into Rust run several times slower than in release. Do not judge performance with it. |
 | `bench` | The same R8 code and resource optimization as release, profileable with simpleperf, with the test hooks below. |
 | `release` | R8 code shrinking, optimization and obfuscation, with resource shrinking. Signed with the upload key configured in the git-ignored `keystore.properties`; unsigned when no release key is configured. |
 
-Release and bench use AGP’s optimization DSL. JNA and the generated UniFFI JNI, structure and callback boundaries have explicit rules in `app/src/main/keepRules/jna.keep`; avoid blanket application-wide keep rules. The AAB includes the R8 metadata and deobfuscation mapping automatically. Preserve `app/build/outputs/mapping/release/` alongside each distributed build.
+Release and bench use AGP's optimization DSL. JNA and the generated UniFFI JNI, structure and callback boundaries have explicit rules in `app/src/main/keepRules/jna.keep`; avoid blanket application-wide keep rules. The AAB includes the R8 metadata and deobfuscation mapping automatically. Preserve `app/build/outputs/mapping/release/` alongside each distributed build.
 
 ## Layout
 
 ```
-app/src/main/java/com/shelchin/lumen/
-  MainActivity.kt          window, permissions, pickers, "Send with Lumen" share target
+app/src/main/java/com/shelchin/sonocode/
+  MainActivity.kt          window, microphone permission, pickers, "Send with SonoCode" share target
   core/AppModel.kt         the shell side of the core: events in, view model and operations out
-  core/Wire.kt             view model types (kotlinx.serialization)
-  platform/Camera.kt       CameraX capture, exposure, focus, frame hand-off
-  platform/Platform.kt     haptics, screen on / brightness / refresh rate, files
-  ui/                      Home, Send (the animated code), Receive, Done (reader), theme, icons
+  core/Wire.kt             view model types (kotlinx.serialization), events
+  platform/Audio.kt        Speaker (AudioTrack) and Microphone (AudioRecord)
+  platform/Platform.kt     haptics, screen kept on, files (load, save, share, open)
+  ui/                      Home, Send, Receive, Done (reader), the spectrum stage, theme, icons
   DebugScript.kt           test hooks (debug and bench builds)
 scripts/build-core.sh      Rust core → jniLibs + generated Kotlin bindings (uniffi, via JNA)
+scripts/release-apk.sh     the signed APK of a release, attached to its GitHub release
 ```
 
 ## What the shell does
 
-- **Sending.** The code is a one-pixel-per-cell bitmap scaled with nearest-neighbour filtering under a static mask. Frames are built on a background thread into a ring of three bitmaps, so the render thread never draws a bitmap that is still being written, and each frame is shown on the vsync closest to its scheduled time. While a code plays, the screen stays on at full brightness and requests the panel's fastest refresh rate.
-- **Receiving.** CameraX `ImageAnalysis` delivers YUV_420_888 at 1080p, and the core reads the planes in place through their addresses. The app sets exposure itself: a phone screen is a light source showing a new picture every few milliseconds, and auto exposure (measured at 1/50 s) clips its colours and blends consecutive frames. Exposure time stays under the core's limit (a sixth of the sender's frame period) and the gain follows the brightest pixels of the code. Autofocus is triggered on the code when it appears. The sensor's rolling-shutter readout is reported to the core, which then scans every capture. The core sets the frame rate: 30 fps, or 60 fps when the camera offers 60 outside video recording.
-- **Heat.** The most cautious of three sources wins: the thermal status, the thermal headroom forecast and the battery temperature (44 / 47 / 50 °C), since some vendors report neither of the first two. The core keeps the full rate on a warm phone and scans less only at the critical level.
-- **Interface cost.** While scanning, the on-screen numbers refresh at most 8 times a second and the code's outline is redrawn only when it moves. Both matter on slow or throttled phones.
+- **Speaker** (`speaker_start` / `speaker_stop`). A streaming `AudioTrack`: float PCM, mono, at the output's native rate (`AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE`), `USAGE_MEDIA` / `CONTENT_TYPE_MUSIC` (the media path and its volume, not a call path). One thread at urgent-audio priority pulls 1024-frame blocks from `core.audioOut(frames, rate)` and writes them blocking; the buffer holds four blocks. The core returns silence while paused, so pausing needs nothing here.
+- **Microphone** (`mic_start` / `mic_stop`). Asks for `RECORD_AUDIO` first (refused: answers `{"type":"mic","ok":false,"error":"denied"}`, and the receive screen offers Open Settings). The source is `UNPROCESSED` when `AudioManager.PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED` says so, else `VOICE_RECOGNITION`, both without echo cancellation, noise suppression or automatic gain (vendor effects attached to the session are switched off as well). Float PCM where the device gives it, else 16-bit converted; mono; 48 kHz, else 44.1 kHz. A reader thread passes 1024-sample blocks to `core.audioIn(samples, rate)`. No microphone or one held by another app: `unavailable`; anything else: `failed` with the message.
+- **Spectrum.** The send and receive screens poll `core.spectrum()` (32 bars, 1–8 kHz) about 30 times a second and draw the bars; only the canvas redraws.
+- **Files.** A file over the core's 32 MiB limit is refused before it is read; the shell reports it through `load_failed` in the core's words. Received images are saved to Pictures/SonoCode, everything else through the system's save dialog.
+- **Prefs** live in SharedPreferences (`sono`, key `prefs`) as the JSON string the core gives.
+
+The app keeps playing or listening while the screen is on and the app is in front (`keep_awake` holds the screen on). It does not run a foreground service, so Android may cut the microphone when the app goes to the background.
 
 ## Device tests without touching the phone
 
-Debug and bench builds run a script passed as an intent extra. Results go to logcat and to the app's `files/` directory (readable with `run-as` in debug builds):
+Debug and bench builds run a script passed as an intent extra. Each command is logged (tag `sono-script`):
 
 ```sh
-adb shell am start -n ltd.mondaylabs.lumencode/com.shelchin.lumen.MainActivity \
-  --es lumen.script "'nav:receive;camera;wait:1;watch:20'"
-adb logcat -s lumen-watch lumen-bench lumen-script
+adb shell am start -n ltd.mondaylabs.sonocode/com.shelchin.sonocode.MainActivity \
+  --es sono.script "'nav:send;tab:text;text:Hello;sendtext'"
 ```
 
 | Command | Effect |
 |---|---|
-| `nav`, `lang`, `tab`, `text`, `sendtext`, `demo:<bytes>[:<name>]`, `json`, `image`, `tap`, `settings`, `play`, `camera`, `close`, `event:<json>` | drive the app as a person would |
-| `watch:<s>` | each second: exposure, ISO, rolling-shutter skew, focus, heat, view updates, the receiver's dashboard line (tag `lumen-watch`) |
-| `grab:<n>` | the next n camera frames to `files/frame-N.nv12`, for the [analysis tools](../app/README.md#tools) |
-| `replay:<dir>` | replays the frames in `files/<dir>` through the engine inside the app (tag `lumen-bench`) |
-| `bench:<frames>` | scanner self-test on synthetic frames |
-| `flips:<s>` | the sender's real frame rate and the display's refresh rate |
-| `cammode:<fps>`, `formats`, `dump` | force a camera rate, list the camera's frame-rate ranges, write the view model |
+| `nav:<home\|send\|receive>`, `lang`, `tab:<file\|text>`, `text:<message>`, `sendtext`, `demo:<bytes>[:<name>]`, `json`, `image`, `play`, `close`, `speed:<id>`, `style:<id>`, `volume:<0..1>`, `listen`, `stop`, `again`, `event:<json>` | drive the app as a person would |
+| `capture:<seconds>` | stops the speaker and pulls that much of the sender's sound from the core into memory (nothing is played) |
+| `loopback` | starts listening with the captured sound in place of the microphone (fed at twice real time): a whole transfer, received and shown, with no sound at all |
+| `wait:<seconds>`, `dump` (view model to `files/view.json`), `watch:<seconds>` (the receiver's numbers each second, tag `sono-watch`) | timing and inspection |
 
-A script also runs in an app that is already open (the activity is `singleTask`), so `watch` and `grab` work in the middle of a transfer.
-
-To profile, install the bench build and record with simpleperf. The library in `src/app/target/aarch64-linux-android/release/` keeps the symbols that the APK strips:
+A script also runs in an app that is already open (the activity is `singleTask`). A silent end-to-end test:
 
 ```sh
-adb shell simpleperf record --app ltd.mondaylabs.lumencode --duration 5 -o /data/local/tmp/perf.data
+adb shell am start -n ltd.mondaylabs.sonocode/com.shelchin.sonocode.MainActivity \
+  --es sono.script "'nav:send;image;wait:2;capture:30;nav:receive;loopback'"
+```
+
+Start emulators with `-no-audio` when nothing may be heard. To profile, install the bench build and record with simpleperf. The library in `src/app/target/aarch64-linux-android/release/` keeps the symbols that the APK strips:
+
+```sh
+adb shell simpleperf record --app ltd.mondaylabs.sonocode --duration 5 -o /data/local/tmp/perf.data
 adb shell simpleperf report -i /data/local/tmp/perf.data --sort comm,symbol
 ```

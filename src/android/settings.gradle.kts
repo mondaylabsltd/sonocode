@@ -21,5 +21,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "Lumen"
+rootProject.name = "SonoCode"
 include(":app")

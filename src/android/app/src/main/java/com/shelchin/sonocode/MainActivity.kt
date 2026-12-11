@@ -1,4 +1,4 @@
-package com.shelchin.lumen
+package com.shelchin.sonocode
 
 import android.Manifest
 import android.content.Context
@@ -15,9 +15,9 @@ import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
-import com.shelchin.lumen.core.AppModel
-import com.shelchin.lumen.core.Ev
-import com.shelchin.lumen.ui.Root
+import com.shelchin.sonocode.core.AppModel
+import com.shelchin.sonocode.core.Ev
+import com.shelchin.sonocode.ui.Root
 
 class MainActivity : ComponentActivity() {
     lateinit var model: AppModel
@@ -32,11 +32,6 @@ class MainActivity : ComponentActivity() {
     private val openDocument = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         onPicked?.invoke(uri)
         onPicked = null
-    }
-    private var onImage: ((Uri?) -> Unit)? = null
-    private val pickMedia = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        onImage?.invoke(uri)
-        onImage = null
     }
     // a picture or a video from the photo library, to send
     private var onMedia: ((Uri?) -> Unit)? = null
@@ -76,7 +71,12 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
 
-    /** "Send with Lumen" from another app. */
+    override fun onDestroy() {
+        if (isFinishing) model.release()
+        super.onDestroy()
+    }
+
+    /** "Send with SonoCode" from another app. */
     private fun handle(intent: Intent?) {
         val uri = when (intent?.action) {
             Intent.ACTION_SEND -> IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
@@ -88,20 +88,16 @@ class MainActivity : ComponentActivity() {
             return
         }
         val text = intent?.takeIf { it.action == Intent.ACTION_SEND }?.getStringExtra(Intent.EXTRA_TEXT)
-        if (!text.isNullOrEmpty()) {
-            model.dispatch(Ev.navigate("send"))
-            model.dispatch(Ev.sourceTab("text"))
-            model.dispatch(Ev.textChanged(text))
-        }
-        intent?.getStringExtra("lumen.script")?.let { DebugScript.run(this, model, it) }
+        if (!text.isNullOrEmpty()) model.openText(text)
+        intent?.getStringExtra("sono.script")?.let { DebugScript.run(this, model, it) }
     }
 
-    fun withCameraPermission(then: (Boolean) -> Unit) {
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+    fun withMicPermission(then: (Boolean) -> Unit) {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             then(true)
         } else {
             onPermission = then
-            permission.launch(Manifest.permission.CAMERA)
+            permission.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
 
@@ -113,11 +109,6 @@ class MainActivity : ComponentActivity() {
     fun pickMedia(then: (Uri?) -> Unit) {
         onMedia = then
         pickAnyMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
-    }
-
-    fun pickImage(then: (Uri?) -> Unit) {
-        onImage = then
-        pickMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
     }
 
     fun createDocument(name: String, mime: String, then: (Uri?) -> Unit) {

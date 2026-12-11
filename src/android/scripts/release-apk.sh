@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the signed Android APK of a release and attach it to the GitHub release, on THIS
 # machine, so the signing key never leaves it. The Android app is not in Google Play; the
-# website's "Download APK" link points at LumenCode-<version>-android.apk of the current
+# website's "Download APK" link points at SonoCode-<version>-android.apk of the current
 # version's release, so every release needs this file.
 #
 #   scripts/release-apk.sh v1.2.3            # build and verify, upload nothing
@@ -16,11 +16,13 @@
 #   * with --upload: the release exists and has no APK yet (--replace to overwrite).
 #
 # JAVA_HOME defaults to Android Studio's runtime and ANDROID_HOME to the SDK on this Mac.
-# Extra Gradle arguments, e.g. a proxy, go in LUMEN_GRADLE_ARGS:
-#   LUMEN_GRADLE_ARGS="-Dhttps.proxyHost=192.168.0.233 -Dhttps.proxyPort=1080" scripts/release-apk.sh v1.2.3
+# Extra Gradle arguments, e.g. a proxy, go in SONO_GRADLE_ARGS:
+#   SONO_GRADLE_ARGS="-Dhttps.proxyHost=192.168.0.233 -Dhttps.proxyPort=1080" scripts/release-apk.sh v1.2.3
 set -euo pipefail
 
-# SHA-256 of the signing certificate (CN=Lumen Code Upload, O=MONDAY LABS LTD)
+# SHA-256 of the signing certificate: the upload key of keystore.properties, unchanged from the
+# Lumen Code app (CN=Lumen Code Upload, O=MONDAY LABS LTD). If SonoCode gets its own key, put
+# its digest here.
 cert="ca42a513a6b89e8a27b89586bc3a453c51ba3ce17e7cbe243ac5319d813f4dad"
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -66,7 +68,7 @@ fi
 
 note "building the release APK"
 # shellcheck disable=SC2086
-(cd "$root" && ./gradlew --quiet assembleRelease ${LUMEN_GRADLE_ARGS:-})
+(cd "$root" && ./gradlew --quiet assembleRelease ${SONO_GRADLE_ARGS:-})
 apk="$root/app/build/outputs/apk/release/app-release.apk"
 [[ -f "$apk" ]] || die "no APK at $apk"
 
@@ -77,12 +79,12 @@ got="$("$bt/aapt2" dump badging "$apk" | sed -n "s/.*versionName='\([^']*\)'.*/\
 
 out="$root/build/release-apk/$version"
 rm -rf "$out"; mkdir -p "$out"
-cp "$apk" "$out/LumenCode-$version-android.apk"
-(cd "$out" && shasum -a 256 "LumenCode-$version-android.apk" > SHA256SUMS-android && cat SHA256SUMS-android)
+cp "$apk" "$out/SonoCode-$version-android.apk"
+(cd "$out" && shasum -a 256 "SonoCode-$version-android.apk" > SHA256SUMS-android && cat SHA256SUMS-android)
 
 if (( upload )); then
   clobber=(); (( replace )) && clobber=(--clobber)
-  gh release upload "$tag" "$out/LumenCode-$version-android.apk" "$out/SHA256SUMS-android" ${clobber[@]+"${clobber[@]}"}
+  gh release upload "$tag" "$out/SonoCode-$version-android.apk" "$out/SHA256SUMS-android" ${clobber[@]+"${clobber[@]}"}
   note "done: $(gh release view "$tag" --json url -q .url)"
 else
   note "built and verified: $out (add --upload)"

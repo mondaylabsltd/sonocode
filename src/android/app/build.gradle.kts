@@ -17,15 +17,15 @@ val keystore = rootProject.file("keystore.properties").takeIf { it.exists() }
     ?.let { file -> Properties().apply { file.inputStream().use(::load) } }
 
 android {
-    namespace = "com.shelchin.lumen"
+    namespace = "com.shelchin.sonocode"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "ltd.mondaylabs.lumencode"
+        applicationId = "ltd.mondaylabs.sonocode"
         minSdk = 29
         targetSdk = 36
-        versionCode = 8
-        versionName = "1.2.2"
+        versionCode = 1
+        versionName = "0.1.0"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
 
@@ -80,7 +80,7 @@ android {
 java { toolchain { languageVersion = JavaLanguageVersion.of(17) } }
 
 // The Rust core: libraries for each ABI and the Kotlin bindings. Up to date unless something
-// under src/app or src/rust changed. Skip with -PlumenSkipRust when only Kotlin changed.
+// under src/app or src/rust changed. Skip with -PsonoSkipRust when only Kotlin changed.
 // The core embeds the version shown on screen (src/app/core/build.rs: last commit outside
 // dist/, and whether the sources are dirty). Gradle skips cargo when its inputs are unchanged,
 // so the version is an input too: a new commit rebuilds the core, as on iOS, and both apps
@@ -97,7 +97,7 @@ val cargoBuild = tasks.register<Exec>("cargoBuild") {
     description = "Builds the Rust core (cargo-ndk) and generates the Kotlin bindings"
     workingDir = srcRoot
     commandLine("sh", rootDir.resolve("scripts/build-core.sh").absolutePath)
-    enabled = !providers.gradleProperty("lumenSkipRust").isPresent
+    enabled = !providers.gradleProperty("sonoSkipRust").isPresent
     inputs.dir(srcRoot.resolve("app/core/src"))
     inputs.dir(srcRoot.resolve("app/ffi/src"))
     inputs.dir(srcRoot.resolve("rust/src"))
@@ -111,13 +111,6 @@ val cargoBuild = tasks.register<Exec>("cargoBuild") {
 tasks.named("preBuild") { dependsOn(cargoBuild) }
 
 dependencies {
-    // CameraX -> AppCompat previously selected Fragment 1.1.0. Constrain the
-    // transitive SDK without introducing Fragment screens or changing the camera stack.
-    constraints {
-        implementation(libs.androidx.fragment) {
-            because("Avoid the deprecated Fragment 1.1.0 SDK pulled in by CameraX/AppCompat")
-        }
-    }
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.graphics)
@@ -126,10 +119,6 @@ dependencies {
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.compose)
-    implementation(libs.androidx.camera.core)
-    implementation(libs.androidx.camera.camera2)
-    implementation(libs.androidx.camera.lifecycle)
-    implementation(libs.androidx.camera.view)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
     // uniffi's Kotlin bindings call the Rust library through JNA; the AAR carries libjnidispatch per ABI

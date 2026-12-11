@@ -10,19 +10,19 @@
 -dontwarn java.awt.Window
 
 # UniFFI uses JNA direct mapping: native method names are Rust symbol names.
--keepclasseswithmembers,includedescriptorclasses class uniffi.lumen_ffi.** {
+-keepclasseswithmembers,includedescriptorclasses class uniffi.sono_ffi.** {
     native <methods>;
 }
 
 # JNA discovers struct constructors and fields reflectively. FieldOrder contains
 # literal field names, so those fields must not be renamed or removed.
 -keepattributes RuntimeVisibleAnnotations,AnnotationDefault
--keep class uniffi.lumen_ffi.** extends com.sun.jna.Structure {
+-keep class uniffi.sono_ffi.** extends com.sun.jna.Structure {
     <init>(...);
     <fields>;
 }
 
 # Native-to-Java callbacks are invoked through these interfaces.
--keep interface uniffi.lumen_ffi.** extends com.sun.jna.Callback {
+-keep interface uniffi.sono_ffi.** extends com.sun.jna.Callback {
     public *;
 }
