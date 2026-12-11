@@ -1,0 +1,4 @@
+/* 本地化的 Info.plist 值（系统权限提示和图标下的名称）。 */
+"CFBundleDisplayName" = "SonoCode";
+"NSMicrophoneUsageDescription" = "SonoCode 通过麦克风收听发送端的声音来接收文件，不会录音，也不会上传任何内容。";
+"NSPhotoLibraryAddUsageDescription" = "在你保存收到的图片时，SonoCode 会把它添加到照片。";

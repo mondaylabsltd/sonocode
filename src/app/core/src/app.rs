@@ -715,7 +715,8 @@ impl Model {
             heard,
             status_text: tr(if heard { "heard" } else { "listening" }),
             waiting: !heard && progress.is_none(),
-            quality_text: st.sender.map(|x| format!("{:.0} dB", x.2)).unwrap_or_else(|| "–".into()),
+            // real rooms give 0–35 dB; a digital loopback gives absurd numbers
+            quality_text: st.sender.map(|x| if x.2 >= 40.0 { "40+ dB".into() } else { format!("{:.0} dB", x.2) }).unwrap_or_else(|| "–".into()),
             sender_text: st
                 .sender
                 .map(|(m, rr, _, _)| match Speed::from_wire(m, rr) {
@@ -725,7 +726,7 @@ impl Model {
                 .unwrap_or_else(|| "–".into()),
             rate_text: if rate > 0.0 { format!("{}/s", format::bytes(rate)) } else { "–".into() },
             level_text: if st.level > 0.0 { format!("{:.0} dB", 20.0 * st.level.log10()) } else { "–".into() },
-            clock_text: st.drift.map(|d| format!("{d:.0} ppm")),
+            clock_text: st.drift.map(|d| format!("{:.0} ppm", if d.abs() < 0.5 { 0.0 } else { d })),
             progress,
             advice,
             checksum: r.checksum,
