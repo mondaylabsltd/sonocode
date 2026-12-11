@@ -1,5 +1,5 @@
 [package]
-name = "lumen-bindgen"
+name = "sono-bindgen"
 description = "Build-time only: uniffi's binding generator (never linked into an app)."
 version.workspace = true
 edition.workspace = true

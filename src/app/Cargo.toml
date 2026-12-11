@@ -9,21 +9,20 @@ members = ["core", "ffi", "bindgen"]
 default-members = ["core", "ffi"]
 
 [workspace.package]
-version = "1.2.2"
+version = "0.1.0"
 edition = "2021"
 license = "MIT"
 rust-version = "1.85"
 
 [workspace.dependencies]
-lumen-code = { path = "../rust" }
-lumen-app = { path = "core" }
-crux_core = "0.19"
+sonocode = { path = "../rust" }
+sono-app = { path = "core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 uniffi = "0.32.0"
 
 [profile.release]
-# The scanner is the hot path on phones: optimise for speed, not size.
+# The demodulator and the Viterbi decoder are the hot paths on phones: optimise for speed.
 opt-level = 3
 lto = true
 codegen-units = 1

@@ -20,10 +20,10 @@ fn main() {
     let date = in_root(&["log", "-1", "--format=%cs", "--", ".", ":!dist"]).filter(|s| !s.is_empty()).or_else(|| in_root(&["log", "-1", "--format=%cs"]));
     let dirty = in_root(&["status", "--porcelain", "--", ".", ":!dist"]).is_some_and(|s| !s.is_empty());
     let commit = full.as_deref().map_or("unknown".to_string(), |f| f.chars().take(7).collect());
-    println!("cargo:rustc-env=LUMEN_COMMIT={commit}");
-    println!("cargo:rustc-env=LUMEN_COMMIT_FULL={}", full.unwrap_or_default());
-    println!("cargo:rustc-env=LUMEN_COMMIT_DATE={}", date.unwrap_or_default());
-    println!("cargo:rustc-env=LUMEN_DIRTY={}", if dirty { "1" } else { "" });
+    println!("cargo:rustc-env=SONO_COMMIT={commit}");
+    println!("cargo:rustc-env=SONO_COMMIT_FULL={}", full.unwrap_or_default());
+    println!("cargo:rustc-env=SONO_COMMIT_DATE={}", date.unwrap_or_default());
+    println!("cargo:rustc-env=SONO_DIRTY={}", if dirty { "1" } else { "" });
     // build again when the commit or the index changes
     if let Some(dir) = in_root(&["rev-parse", "--absolute-git-dir"]) {
         println!("cargo:rerun-if-changed={dir}/HEAD");
