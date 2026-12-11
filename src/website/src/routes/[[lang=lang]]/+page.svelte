@@ -10,7 +10,7 @@
 		SAMPLE_RATE
 	} from '#lib/protocol';
 	import { fmtBytes } from '#lib/format';
-	import { REPO } from '#lib/build';
+	import { REPO, specUrl } from '#lib/build';
 	import Seo from '#lib/ui/Seo.svelte';
 	import TopBar from '#lib/ui/TopBar.svelte';
 	import Footer from '#lib/ui/Footer.svelte';
@@ -181,8 +181,7 @@
 			<h2>{t('openTitle')}</h2>
 			<p class="lead">{t('openDesc')}</p>
 			<div class="row">
-				<a class="btn" href={`${REPO}/blob/main/docs/PROTOCOL.md`} rel="external">{t('specLink')}</a
-				>
+				<a class="btn" href={specUrl(lang)} rel="external">{t('specLink')}</a>
 				<a class="btn ghost" href={REPO} rel="external">{t('ghLink')}</a>
 			</div>
 		</div>

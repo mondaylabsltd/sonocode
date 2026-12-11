@@ -621,7 +621,7 @@ Lowest signal-to-noise ratio (pink noise, in the band) at which a speed delivers
 | Fastest (D16PSK 3/4) | 1676 B/s | 19.5 dB | 14.4 dB |
 | Max (D16PSK 5/6) | 1843 B/s | 21 dB | 15.8 dB |
 
-The plain style needs up to 3 dB less (Normal 10.5 dB, Fast 12 dB, Fastest and Max 19.5 dB at the 1.5 dB steps of the test). In reverberant rooms it also goes further: with RT60 0.3 s and a direct-to-reverberant ratio of 6 dB, the reference receiver decodes D8PSK in the plain style and DQPSK in the chime style. In reverberant rooms (RT60 0.3 s, direct-to-reverberant ratio 6 dB) the reference receiver decodes up to D8PSK in the plain style.
+The plain style needs up to 3 dB less (Normal 10.5 dB, Fast 12 dB, Fastest and Max 19.5 dB at the 1.5 dB steps of the test). In reverberant rooms it also goes further: with RT60 0.3 s and a direct-to-reverberant ratio of 6 dB, the reference receiver decodes D8PSK in the plain style and DQPSK in the chime style.
 
 ### C.2 Over the air
 

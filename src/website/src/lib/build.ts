@@ -8,3 +8,7 @@ export function buildText(): string {
 }
 
 export const commitUrl = BUILD.full ? `${REPO}/commit/${BUILD.full}` : REPO;
+
+/** The protocol specification in a language. */
+export const specUrl = (lang: 'en' | 'zh') =>
+	`${REPO}/blob/main/docs/${lang === 'zh' ? 'PROTOCOL.zh-CN.md' : 'PROTOCOL.md'}`;
