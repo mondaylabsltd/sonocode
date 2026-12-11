@@ -107,7 +107,7 @@ export class Listener {
   // M(t) over the new samples; frames are read as soon as their samples are in
   _scan(out) {
     const buf = this.buf;
-    while (this.t + 2 * N <= this.end) {
+    while (this.t + 2 * N < this.end) {
       this._drain(out);
       const t = this.t;
       const o = t - this.base;
@@ -154,7 +154,7 @@ export class Listener {
       // the best point lies on the plateau [p + echo, p + CP]
       const r = this.run;
       this.run = null;
-      this.queue.push({ lo: r.bestAt - CP - 256, hi: r.bestAt + 256, fly: false });
+      this.queue.push({ lo: r.bestAt - CP - 1024, hi: r.bestAt + 1024, fly: false });
       this.queue.sort((a, b) => a.lo - b.lo);
       this.blockUntil = r.bestAt + 2 * N;
     }
@@ -201,11 +201,17 @@ export class Listener {
       const r2 = at(r.drift);
       if (r2 && r2.snr > r.snr) r = r2;
     }
-    if (!r) {
+    // a false start can pass the 8-bit header check (1 in 256): a frame with an impossible clock
+    // offset, or with no good packet at a negative SNR, is not a frame. Only frames that
+    // delivered a packet teach the clock offset, so that a bogus one cannot mislead the next.
+    const packets = r && Math.abs(r.drift) <= 1000 ? decodeFrame(r.mod, r.rate, r.llr) : null;
+    const good = packets ? packets.filter((k) => k.ok).length : 0;
+    if (!r || !packets || (good === 0 && r.snr < 0)) {
       if (!q.fly) this.stats.falseStarts++;
       return null;
     }
-    this.drift = this.drift == null || Math.abs(r.drift - this.drift) > 50 ? r.drift : 0.7 * this.drift + 0.3 * r.drift;
+    if (good > 0)
+      this.drift = this.drift == null || Math.abs(r.drift - this.drift) > 50 ? r.drift : 0.7 * this.drift + 0.3 * r.drift;
     this.stats.frames++;
     this.stats.snr = r.snr;
     this.stats.drift = r.drift;
@@ -214,9 +220,8 @@ export class Listener {
     this.queue.push({ lo: e - FLY, hi: e + FLY, fly: true });
     this.queue.sort((a, b) => a.lo - b.lo);
     this.blockUntil = Math.max(this.blockUntil, e + 2 * N);
-    const packets = decodeFrame(r.mod, r.rate, r.llr);
     this.stats.packets += packets.length;
-    for (const k of packets) if (k.ok) this.stats.goodPackets++;
+    this.stats.goodPackets += good;
     return { at: p, mod: r.mod, rate: r.rate, snr: r.snr, drift: r.drift, packets, llr: r.llr };
   }
 }

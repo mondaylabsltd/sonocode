@@ -1,23 +1,19 @@
 [package]
-name = "lumen-code"
-version = "1.0.0"
+name = "sonocode"
+version = "0.1.0"
 edition = "2021"
 rust-version = "1.73"
 license = "MIT"
-description = "Lumen Code v1: high-throughput screen-to-camera data transfer (animated colour codes + fountain coding). Zero dependencies."
+description = "SonoCode v1: file transfer from a loudspeaker to a microphone (coded OFDM + fountain coding). Zero dependencies."
 readme = "README.md"
-keywords = ["barcode", "fountain-code", "air-gap", "qr", "wasm"]
-categories = ["encoding", "multimedia::images"]
+keywords = ["audio", "ofdm", "fountain-code", "air-gap", "modem"]
+categories = ["encoding", "multimedia::audio"]
 
 [lib]
-name = "lumen"
+name = "sono"
 crate-type = ["rlib", "cdylib", "staticlib"]
 
 [dependencies]
-
-[features]
-# C ABI for native hosts (always on for wasm32)
-ffi = []
 
 [profile.release]
 opt-level = 3

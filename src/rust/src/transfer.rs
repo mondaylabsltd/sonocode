@@ -1,16 +1,20 @@
-//! Sender (file -> frames) and Receiver (packets -> file), PROTOCOL §9–§10.
+//! Sender (file -> packets -> sound) and Receiver (packets -> file), PROTOCOL §9–§11.
 
+use crate::codec::{encode_frame, layout, PACKET_T};
+use crate::conv::RATES;
 use crate::deflate;
 use crate::fountain::{Decoder, Encoder};
-use crate::frame::{
-    encode_descriptor, encode_frame_cells, packet_data_size, packet_intact, parse_descriptor, read_packet, seal_packet,
-    write_packet_header, Descriptor, FLAG_DEFLATE, MAX_BLOCKS, PKT_HDR, PKT_OVERHEAD,
+use crate::listen::{FrameRead, Listener, Stats};
+use crate::music::{data_gains, preamble_gains, Theme};
+use crate::packet::{
+    encode_descriptor, packet_intact, parse_descriptor, read_packet, seal_packet, write_packet_header, Descriptor,
+    FLAG_DEFLATE, MAX_BLOCKS, MIN_T, PKT_HDR, PKT_OVERHEAD,
 };
-use crate::layout::{choose_codeword, codewords_per_frame, Layout, ECC_PERCENT, MIN_K, MIN_T};
+use crate::phy::{gains, modulate_frame, Header, Shape, FRAME_LEN, FS, RAMP};
 use crate::util::{crc32, mix32};
 use std::collections::HashMap;
 
-pub use crate::frame::MAX_BLOCK_SYMBOLS;
+pub use crate::packet::MAX_BLOCK_SYMBOLS;
 
 /// Fountain seed of source block `sbn` of transfer `tid`.
 pub fn fountain_seed(tid: u16, sbn: u32) -> u32 {
@@ -67,38 +71,46 @@ pub fn prepare(file: &[u8], name: &str, compress: bool) -> Prepared {
     Prepared { payload, descriptor }
 }
 
-pub struct Frame {
-    pub cells: Vec<u8>,
-    pub seq: u32,
+/// The sound of a transfer (§6): a musical theme, or the plain comfort gains.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Style {
+    Genie,
+    Chimes,
+    Plain,
+}
+
+/// Reference speeds (§10.3): (modulation, code rate).
+pub const SPEEDS: [(&str, u8, u8); 5] = [("robust", 1, 0), ("normal", 2, 1), ("fast", 3, 1), ("fastest", 4, 2), ("max", 4, 3)];
+
+/// Payload bytes per second of a modulation and code rate.
+pub fn payload_rate(modulation: u8, rate: u8) -> f64 {
+    let l = layout(modulation, rate);
+    (l.m * l.t) as f64 / (FRAME_LEN as f64 / FS as f64)
 }
 
 pub struct Sender {
     pub tid: u16,
-    pub mode: usize,
-    pub ecc: usize,
-    pub n: usize,
-    pub nsym: usize,
     pub t: usize,
-    pub seq: u32,
-    pub layout: Layout,
+    pub modulation: u8,
+    pub rate: u8,
+    pub style: Style,
+    /// output RMS before the player's volume
+    pub level: f64,
     pub per_frame: usize,
     pub plan: BlockPlan,
     encs: Vec<Encoder>,
     desc: Vec<u8>,
     counter: u64,
     frames: u64,
-    /// descriptors sent: the next one goes in codeword mix32(count) mod m
-    descriptors: u32,
+    tail: Vec<f32>,
 }
 
 impl Sender {
-    pub fn new(prepared: &Prepared, mode: usize, ecc: usize, x: usize, y: usize, tid: u16, seq: u32) -> Option<Sender> {
-        let layout = Layout::new(x, y)?;
-        let (n, nsym) = choose_codeword(&layout, mode, ecc);
-        let t = packet_data_size(n, nsym);
-        if t < MIN_T {
+    pub fn new(prepared: &Prepared, modulation: u8, rate: u8, style: Style, tid: u16) -> Option<Sender> {
+        if !(1..=4).contains(&modulation) || rate as usize >= RATES.len() {
             return None;
         }
+        let t = PACKET_T;
         let plan = block_plan(prepared.payload.len() as u64, t)?;
         let mut padded = prepared.payload.clone();
         padded.resize(plan.kt as usize * t, 0);
@@ -109,65 +121,40 @@ impl Sender {
             })
             .collect();
         let desc = encode_descriptor(&prepared.descriptor, t);
-        let per_frame = codewords_per_frame(&layout, mode, n);
-        if per_frame == 0 {
-            return None;
-        }
-        Some(Sender { tid, mode, ecc, n, nsym, t, seq: seq & 255, layout, per_frame, plan, encs, desc, counter: 0, frames: 0, descriptors: 0 })
+        let per_frame = layout(modulation, rate).m;
+        Some(Sender { tid, t, modulation, rate, style, level: 0.25, per_frame, plan, encs, desc, counter: 0, frames: 0, tail: Vec::new() })
     }
 
     pub fn k(&self) -> u32 {
         self.plan.kt
     }
 
-    pub fn bytes_per_frame(&self) -> usize {
-        self.per_frame * self.t
-    }
-
-    /// Keep the packet size (and the stream) on a new grid size.
-    pub fn resize(&mut self, x: usize, y: usize) -> bool {
-        if x == self.layout.x && y == self.layout.y {
-            return true;
-        }
-        let Some(layout) = Layout::new(x, y) else { return false };
-        let pf = codewords_per_frame(&layout, self.mode, self.n);
-        if pf == 0 {
+    /// Change speed; receivers keep their progress (T does not change).
+    pub fn set_speed(&mut self, modulation: u8, rate: u8) -> bool {
+        if !(1..=4).contains(&modulation) || rate as usize >= RATES.len() {
             return false;
         }
-        self.layout = layout;
-        self.per_frame = pf;
+        self.modulation = modulation;
+        self.rate = rate;
+        self.per_frame = layout(modulation, rate).m;
         true
     }
 
-    /// Change colour mode / ECC level and keep the packet size, when possible.
-    pub fn reconfigure(&mut self, mode: usize, ecc: usize) -> bool {
-        let pct = ECC_PERCENT[ecc] as usize;
-        let base = self.t + PKT_OVERHEAD;
-        let nsym = (2 * ((base * pct + (100 - pct)) / (2 * (100 - pct)))).max(4);
-        let n = base + nsym;
-        if n > 255 || codewords_per_frame(&self.layout, mode, n) == 0 {
-            return false;
-        }
-        self.mode = mode;
-        self.ecc = ecc;
-        self.n = n;
-        self.nsym = nsym;
-        self.per_frame = codewords_per_frame(&self.layout, mode, n);
-        true
+    pub fn bytes_per_second(&self) -> f64 {
+        payload_rate(self.modulation, self.rate)
     }
 
-    /// The packets of the next frame (reference schedule, §10.2): the descriptor in every
-    /// frame of a tiny transfer, otherwise in every 4th frame; its codeword moves, so that a
-    /// corner hidden by glare cannot hide every copy.
+    /// Seconds of sound for one pass of the file at the current speed, with no frame lost.
+    pub fn estimate(&self) -> f64 {
+        ((self.k() as usize + 2).div_ceil(self.per_frame) * FRAME_LEN) as f64 / FS as f64
+    }
+
+    /// The packets of the next frame (reference schedule, §10.2): the descriptor in every frame
+    /// of a transfer of a few frames, otherwise in every other frame, in a slot that moves.
     pub fn next_packets(&mut self) -> Vec<Vec<u8>> {
-        let k = self.n - self.nsym;
         let m = self.per_frame;
-        let meta_at = if self.k() as usize <= 2 * m || self.frames % 4 == 0 {
-            self.descriptors += 1;
-            mix32(self.descriptors - 1) as usize % m
-        } else {
-            usize::MAX
-        };
+        let k = self.t + PKT_OVERHEAD;
+        let meta_at = if self.k() as usize <= 2 * m || self.frames % 2 == 0 { mix32(self.frames as u32) as usize % m } else { usize::MAX };
         let z = self.plan.z as u64;
         let mut msgs = Vec::with_capacity(m);
         for i in 0..m {
@@ -189,11 +176,36 @@ impl Sender {
         msgs
     }
 
-    pub fn next_frame(&mut self) -> Frame {
-        let msgs = self.next_packets();
-        let seq = self.seq;
-        self.seq = (self.seq + 1) & 255;
-        Frame { cells: encode_frame_cells(&self.layout, self.mode, self.n, self.nsym, seq, &msgs), seq }
+    /// Samples (48 kHz) of the next frame: FRAME_LEN + RAMP, the last RAMP overlapping the next.
+    pub fn next_frame(&mut self) -> Vec<f32> {
+        let frame = self.frames;
+        let packets = self.next_packets();
+        let bits = encode_frame(self.modulation, self.rate, &packets);
+        let h = Header { modulation: self.modulation, rate: self.rate };
+        match self.style {
+            Style::Plain => {
+                let g = gains();
+                let data = |_s: usize| g;
+                modulate_frame(h, &bits, self.level, Some(&Shape { pre: preamble_gains(), data: &data }))
+            }
+            Style::Genie | Style::Chimes => {
+                let theme = if self.style == Style::Chimes { Theme::Chimes } else { Theme::Genie };
+                let sets: Vec<_> = (0..crate::phy::D).map(|s| data_gains(frame, s, self.modulation, theme)).collect();
+                let data = |s: usize| sets[s].as_slice();
+                modulate_frame(h, &bits, self.level, Some(&Shape { pre: preamble_gains(), data: &data }))
+            }
+        }
+    }
+
+    /// Exactly FRAME_LEN samples of continuous sound: frames joined, their edges cross-faded.
+    pub fn next_chunk(&mut self) -> Vec<f32> {
+        let mut f = self.next_frame();
+        for (i, v) in self.tail.iter().enumerate() {
+            f[i] += v;
+        }
+        self.tail = f.split_off(FRAME_LEN);
+        debug_assert_eq!(self.tail.len(), RAMP);
+        f
     }
 }
 
@@ -210,7 +222,7 @@ pub struct Limits {
 
 impl Default for Limits {
     fn default() -> Self {
-        Limits { max_size: 256 << 20, max_kept: 4096, max_transfers: 4 }
+        Limits { max_size: 32 << 20, max_kept: 4096, max_transfers: 4 }
     }
 }
 
@@ -330,7 +342,7 @@ impl Receiver {
 
     /// Give one packet (k bytes, the message of a codeword) to the transfer state machine.
     pub fn push(&mut self, packet: &[u8]) -> Action {
-        if packet.len() < MIN_K || !packet_intact(packet) {
+        if packet.len() < PKT_OVERHEAD + MIN_T || !packet_intact(packet) {
             return Action::Discard;
         }
         let (id, data) = read_packet(packet);
@@ -473,4 +485,62 @@ fn accept(tr: &mut Inbound, d: Descriptor, bytes: &[u8], limits: &Limits) -> Act
     tr.plan = Some(plan);
     tr.state = State::Receiving;
     Action::Accept
+}
+
+/// Microphone to file: the listener (sound -> packets) and the transfer state machine.
+pub struct AudioReceiver {
+    pub listener: Listener,
+    pub receiver: Receiver,
+    done: Vec<Finish>,
+}
+
+impl Default for AudioReceiver {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl AudioReceiver {
+    pub fn new() -> Self {
+        AudioReceiver { listener: Listener::new(), receiver: Receiver::new(), done: Vec::new() }
+    }
+
+    pub fn with_limits(limits: Limits) -> Self {
+        AudioReceiver { listener: Listener::new(), receiver: Receiver::with_limits(limits), done: Vec::new() }
+    }
+
+    /// Feed 48 kHz mono samples; returns the frames read.
+    pub fn push(&mut self, samples: &[f32]) -> Vec<FrameRead> {
+        let frames = self.listener.push(samples);
+        for f in &frames {
+            for p in &f.packets {
+                if let Some(b) = &p.bytes {
+                    self.receiver.push(b);
+                }
+            }
+        }
+        if !frames.is_empty() {
+            if let Some(r) = self.receiver.try_finish() {
+                self.done.push(r);
+            }
+        }
+        frames
+    }
+
+    /// The next finished file (or failed file check), once.
+    pub fn result(&mut self) -> Option<Finish> {
+        if self.done.is_empty() {
+            None
+        } else {
+            Some(self.done.remove(0))
+        }
+    }
+
+    pub fn progress(&self) -> Option<Progress> {
+        self.receiver.progress()
+    }
+
+    pub fn stats(&self) -> &Stats {
+        &self.listener.stats
+    }
 }
