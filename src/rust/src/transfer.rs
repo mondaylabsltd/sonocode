@@ -1,20 +1,36 @@
-//! Sender (file -> packets -> sound) and Receiver (packets -> file), PROTOCOL §9–§11.
+//! Sender (file -> packets -> ggwave messages) and Receiver (messages -> file), PROTOCOL §4–§8.
+//!
+//! Every message on the air is a standard ggwave message ([`crate::ggwave`]). Two kinds:
+//! a short text (at most 140 bytes of UTF-8), as any ggwave app sends it; or a SonoCode packet,
+//! the byte 0xF5 (never the first byte of UTF-8 text) and the packet (5 bytes of header,
+//! T = 128 bytes, CRC-16), 136 bytes in all. A file goes as fountain-coded packets.
 
-use crate::codec::{encode_frame, layout, PACKET_T};
-use crate::conv::RATES;
 use crate::deflate;
 use crate::fountain::{Decoder, Encoder};
-use crate::listen::{FrameRead, Listener, Stats};
-use crate::music::{data_gains, preamble_gains, Theme};
+use crate::ggwave::{self, MAX_PAYLOAD, PROTOCOL_FASTEST};
 use crate::packet::{
     encode_descriptor, packet_intact, parse_descriptor, read_packet, seal_packet, write_packet_header, Descriptor,
     FLAG_DEFLATE, MAX_BLOCKS, MIN_T, PKT_HDR, PKT_OVERHEAD,
 };
-use crate::phy::{gains, modulate_frame, Header, Shape, FRAME_LEN, FS, RAMP};
 use crate::util::{crc32, mix32};
 use std::collections::HashMap;
 
+pub use crate::ggwave::FS;
 pub use crate::packet::MAX_BLOCK_SYMBOLS;
+
+/// Packet payload bytes.
+pub const PACKET_T: usize = 128;
+/// First byte of a SonoCode packet message.
+pub const MARK: u8 = 0xf5;
+/// Samples of silence after each message (0.1 s).
+pub const GAP: usize = 4800;
+/// Name of a received plain message.
+pub const MESSAGE_NAME: &str = "message.txt";
+
+/// Whether `bytes` can go as a plain ggwave text message.
+pub fn is_plain_message(bytes: &[u8]) -> bool {
+    !bytes.is_empty() && bytes.len() <= MAX_PAYLOAD && bytes[0] != MARK && std::str::from_utf8(bytes).is_ok()
+}
 
 /// Fountain seed of source block `sbn` of transfer `tid`.
 pub fn fountain_seed(tid: u16, sbn: u32) -> u32 {
@@ -53,6 +69,8 @@ pub fn block_plan(payload_length: u64, t: usize) -> Option<BlockPlan> {
 pub struct Prepared {
     pub payload: Vec<u8>,
     pub descriptor: Descriptor,
+    /// A short text sent as one plain ggwave message (then `payload` is unused).
+    pub message: Option<Vec<u8>>,
 }
 
 /// Build the payload (optionally DEFLATE-compressed when that helps) and the descriptor.
@@ -68,47 +86,52 @@ pub fn prepare(file: &[u8], name: &str, compress: bool) -> Prepared {
         }
     }
     let descriptor = Descriptor { flags, payload_length: payload.len() as u32, file_size: file.len() as u32, crc, name: name.into(), records: Vec::new() };
-    Prepared { payload, descriptor }
+    Prepared { payload, descriptor, message: None }
 }
 
-/// The sound of a transfer (§6): a musical theme, or the plain comfort gains.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Style {
-    Signal,
-    Genie,
-    Chimes,
-    Plain,
+/// A short text as one plain ggwave message, when it fits (else as a file).
+pub fn prepare_message(text: &[u8], name: &str) -> Prepared {
+    let mut p = prepare(text, name, true);
+    if is_plain_message(text) {
+        p.message = Some(text.to_vec());
+    }
+    p
 }
 
-/// Reference speeds (§10.3): (modulation, code rate).
-pub const SPEEDS: [(&str, u8, u8); 5] = [("robust", 1, 0), ("normal", 2, 1), ("fast", 3, 1), ("fastest", 4, 2), ("max", 4, 3)];
+/// Reference speeds: (name, ggwave protocol).
+pub const SPEEDS: [(&str, u8); 3] = [("robust", ggwave::PROTOCOL_NORMAL), ("normal", ggwave::PROTOCOL_FAST), ("fast", PROTOCOL_FASTEST)];
 
-/// Payload bytes per second of a modulation and code rate.
-pub fn payload_rate(modulation: u8, rate: u8) -> f64 {
-    let l = layout(modulation, rate);
-    (l.m * l.t) as f64 / (FRAME_LEN as f64 / FS as f64)
+/// Samples of one message of `length` bytes, with the gap after it.
+pub fn message_samples(protocol: u8, length: usize) -> usize {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<HashMap<(u8, usize), usize>>> = OnceLock::new();
+    let mut c = CACHE.get_or_init(|| Mutex::new(HashMap::new())).lock().unwrap_or_else(|e| e.into_inner());
+    *c.entry((protocol, length)).or_insert_with(|| ggwave::encode(&vec![0u8; length.max(1)], protocol).map(|w| w.len()).unwrap_or(0) + GAP)
+}
+
+/// Net file bytes per second of a protocol (packets of T bytes).
+pub fn payload_rate(protocol: u8) -> f64 {
+    PACKET_T as f64 / (message_samples(protocol, 1 + PKT_OVERHEAD + PACKET_T) as f64 / FS as f64)
 }
 
 pub struct Sender {
     pub tid: u16,
     pub t: usize,
-    pub modulation: u8,
-    pub rate: u8,
-    pub style: Style,
-    /// output RMS before the player's volume
-    pub level: f64,
-    pub per_frame: usize,
+    pub protocol: u8,
     pub plan: BlockPlan,
+    /// a short text sent as one plain message
+    pub message: Option<Vec<u8>>,
     encs: Vec<Encoder>,
     desc: Vec<u8>,
     counter: u64,
-    frames: u64,
-    tail: Vec<f32>,
+    /// messages sent
+    pub sent: u64,
 }
 
 impl Sender {
-    pub fn new(prepared: &Prepared, modulation: u8, rate: u8, style: Style, tid: u16) -> Option<Sender> {
-        if !(1..=4).contains(&modulation) || rate as usize >= RATES.len() {
+    pub fn new(prepared: &Prepared, protocol: u8, tid: u16) -> Option<Sender> {
+        if protocol > PROTOCOL_FASTEST {
             return None;
         }
         let t = PACKET_T;
@@ -122,95 +145,75 @@ impl Sender {
             })
             .collect();
         let desc = encode_descriptor(&prepared.descriptor, t);
-        let per_frame = layout(modulation, rate).m;
-        Some(Sender { tid, t, modulation, rate, style, level: 0.25, per_frame, plan, encs, desc, counter: 0, frames: 0, tail: Vec::new() })
+        Some(Sender { tid, t, protocol, plan, message: prepared.message.clone(), encs, desc, counter: 0, sent: 0 })
     }
 
+    /// Source symbols of the file (0 for a plain message).
     pub fn k(&self) -> u32 {
-        self.plan.kt
+        if self.message.is_some() {
+            0
+        } else {
+            self.plan.kt
+        }
     }
 
-    /// Change speed; receivers keep their progress (T does not change).
-    pub fn set_speed(&mut self, modulation: u8, rate: u8) -> bool {
-        if !(1..=4).contains(&modulation) || rate as usize >= RATES.len() {
+    /// Change the ggwave protocol; receivers keep their progress.
+    pub fn set_speed(&mut self, protocol: u8) -> bool {
+        if protocol > PROTOCOL_FASTEST {
             return false;
         }
-        self.modulation = modulation;
-        self.rate = rate;
-        self.per_frame = layout(modulation, rate).m;
+        self.protocol = protocol;
         true
     }
 
     pub fn bytes_per_second(&self) -> f64 {
-        payload_rate(self.modulation, self.rate)
+        payload_rate(self.protocol)
     }
 
-    /// Seconds of sound for one pass of the file at the current speed, with no frame lost.
+    /// Seconds of sound for one pass at the current speed, with no message lost.
     pub fn estimate(&self) -> f64 {
-        ((self.k() as usize + 2).div_ceil(self.per_frame) * FRAME_LEN) as f64 / FS as f64
+        if let Some(m) = &self.message {
+            return message_samples(self.protocol, m.len()) as f64 / FS as f64;
+        }
+        let k = self.k() as usize;
+        let n = k + k.div_ceil(8) + 2;
+        (n * message_samples(self.protocol, 1 + PKT_OVERHEAD + self.t)) as f64 / FS as f64
     }
 
-    /// The packets of the next frame (reference schedule, §10.2): the descriptor in every frame
-    /// of a transfer of a few frames, otherwise in every other frame, in a slot that moves.
-    pub fn next_packets(&mut self) -> Vec<Vec<u8>> {
-        let m = self.per_frame;
+    /// The payload of the next message (reference schedule, §6.2): a plain message repeats;
+    /// otherwise the descriptor first, then after every 8 data packets (every 2 for a file of a
+    /// few packets), and fountain packets in between.
+    pub fn next_payload(&mut self) -> Vec<u8> {
+        self.sent += 1;
+        if let Some(m) = &self.message {
+            return m.clone();
+        }
         let k = self.t + PKT_OVERHEAD;
-        let meta_at = if self.k() as usize <= 2 * m || self.frames % 2 == 0 { mix32(self.frames as u32) as usize % m } else { usize::MAX };
-        let z = self.plan.z as u64;
-        let mut msgs = Vec::with_capacity(m);
-        for i in 0..m {
-            let mut msg = vec![0u8; k];
-            if i == meta_at {
-                write_packet_header(&mut msg, self.tid, 0, 0, true);
-                msg[PKT_HDR..PKT_HDR + self.t].copy_from_slice(&self.desc);
-            } else {
-                let b = (self.counter % z) as usize;
-                let esi = ((self.counter / z) & 0xffff) as u32;
-                write_packet_header(&mut msg, self.tid, b as u32, esi, false);
-                self.encs[b].encode(esi, &mut msg[PKT_HDR..PKT_HDR + self.t]);
-                self.counter += 1;
-            }
-            seal_packet(&mut msg);
-            msgs.push(msg);
+        let mut msg = vec![0u8; 1 + k];
+        msg[0] = MARK;
+        let pkt = &mut msg[1..];
+        let every = if self.k() <= 4 { 3 } else { 9 };
+        if (self.sent - 1) % every == 0 {
+            write_packet_header(pkt, self.tid, 0, 0, true);
+            pkt[PKT_HDR..PKT_HDR + self.t].copy_from_slice(&self.desc);
+        } else {
+            let z = self.plan.z as u64;
+            let b = (self.counter % z) as usize;
+            let esi = ((self.counter / z) & 0xffff) as u32;
+            write_packet_header(pkt, self.tid, b as u32, esi, false);
+            self.encs[b].encode(esi, &mut pkt[PKT_HDR..PKT_HDR + self.t]);
+            self.counter += 1;
         }
-        self.frames += 1;
-        msgs
+        seal_packet(pkt);
+        msg
     }
 
-    /// Samples (48 kHz) of the next frame: FRAME_LEN + RAMP, the last RAMP overlapping the next.
-    pub fn next_frame(&mut self) -> Vec<f32> {
-        let frame = self.frames;
-        let packets = self.next_packets();
-        let bits = encode_frame(self.modulation, self.rate, &packets);
-        let h = Header { modulation: self.modulation, rate: self.rate };
-        match self.style {
-            Style::Plain => {
-                let g = gains();
-                let data = |_s: usize| g;
-                modulate_frame(h, &bits, self.level, Some(&Shape { pre: preamble_gains(), data: &data }))
-            }
-            Style::Signal | Style::Genie | Style::Chimes => {
-                let theme = match self.style {
-                    Style::Chimes => Theme::Chimes,
-                    Style::Genie => Theme::Genie,
-                    _ => Theme::Signal,
-                };
-                let sets: Vec<_> = (0..crate::phy::D).map(|s| data_gains(frame, s, self.modulation, theme)).collect();
-                let data = |s: usize| sets[s].as_slice();
-                modulate_frame(h, &bits, self.level, Some(&Shape { pre: preamble_gains(), data: &data }))
-            }
-        }
-    }
-
-    /// Exactly FRAME_LEN samples of continuous sound: frames joined, their edges cross-faded.
+    /// The next message as sound (48 kHz), with its gap of silence.
     pub fn next_chunk(&mut self) -> Vec<f32> {
-        let mut f = self.next_frame();
-        for (i, v) in self.tail.iter().enumerate() {
-            f[i] += v;
-        }
-        self.tail = f.split_off(FRAME_LEN);
-        debug_assert_eq!(self.tail.len(), RAMP);
-        f
+        let p = self.next_payload();
+        let mut w = ggwave::encode(&p, self.protocol).unwrap_or_default();
+        w.resize(w.len() + GAP, 0.0);
+        w
     }
 }
 
@@ -324,6 +327,8 @@ pub struct Progress {
 
 pub enum Finish {
     File { name: String, bytes: Vec<u8> },
+    /// A plain ggwave text message.
+    Message { bytes: Vec<u8> },
     /// The file check failed (§11.3); the transfer starts again from new packets.
     ChecksumError,
 }
@@ -492,11 +497,26 @@ fn accept(tr: &mut Inbound, d: Descriptor, bytes: &[u8], limits: &Limits) -> Act
     Action::Accept
 }
 
-/// Microphone to file: the listener (sound -> packets) and the transfer state machine.
+/// What the receiver has heard.
+#[derive(Clone, Debug, Default)]
+pub struct Stats {
+    /// ggwave messages decoded
+    pub messages: u64,
+    /// of them SonoCode packets, and those whose CRC checked
+    pub packets: u64,
+    pub good_packets: u64,
+    /// plain text messages
+    pub plain: u64,
+    /// RMS of the last samples pushed
+    pub level: f64,
+}
+
+/// Microphone to file: ggwave (sound -> messages) and the transfer state machine.
 pub struct AudioReceiver {
-    pub listener: Listener,
+    decoder: Option<ggwave::Decoder>,
     pub receiver: Receiver,
     done: Vec<Finish>,
+    stats: Stats,
 }
 
 impl Default for AudioReceiver {
@@ -507,32 +527,44 @@ impl Default for AudioReceiver {
 
 impl AudioReceiver {
     pub fn new() -> Self {
-        AudioReceiver { listener: Listener::new(), receiver: Receiver::new(), done: Vec::new() }
+        Self::with_limits(Limits::default())
     }
 
     pub fn with_limits(limits: Limits) -> Self {
-        AudioReceiver { listener: Listener::new(), receiver: Receiver::with_limits(limits), done: Vec::new() }
+        AudioReceiver { decoder: ggwave::Decoder::new(), receiver: Receiver::with_limits(limits), done: Vec::new(), stats: Stats::default() }
     }
 
-    /// Feed 48 kHz mono samples; returns the frames read.
-    pub fn push(&mut self, samples: &[f32]) -> Vec<FrameRead> {
-        let frames = self.listener.push(samples);
-        for f in &frames {
-            for p in &f.packets {
-                if let Some(b) = &p.bytes {
-                    self.receiver.push(b);
+    /// Feed 48 kHz mono samples; returns the payloads of the messages heard.
+    pub fn push(&mut self, samples: &[f32]) -> Vec<Vec<u8>> {
+        if !samples.is_empty() {
+            self.stats.level = (samples.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / samples.len() as f64).sqrt();
+        }
+        let Some(dec) = self.decoder.as_mut() else { return Vec::new() };
+        let heard = dec.push(samples);
+        let mut packets = false;
+        for p in &heard {
+            self.stats.messages += 1;
+            if p[0] == MARK && p.len() > 1 + PKT_OVERHEAD {
+                self.stats.packets += 1;
+                if packet_intact(&p[1..]) {
+                    self.stats.good_packets += 1;
+                    self.receiver.push(&p[1..]);
+                    packets = true;
                 }
+            } else if is_plain_message(p) {
+                self.stats.plain += 1;
+                self.done.push(Finish::Message { bytes: p.clone() });
             }
         }
-        if !frames.is_empty() {
+        if packets {
             if let Some(r) = self.receiver.try_finish() {
                 self.done.push(r);
             }
         }
-        frames
+        heard
     }
 
-    /// The next finished file (or failed file check), once.
+    /// The next finished file or message (or failed file check), once.
     pub fn result(&mut self) -> Option<Finish> {
         if self.done.is_empty() {
             None
@@ -546,6 +578,6 @@ impl AudioReceiver {
     }
 
     pub fn stats(&self) -> &Stats {
-        &self.listener.stats
+        &self.stats
     }
 }

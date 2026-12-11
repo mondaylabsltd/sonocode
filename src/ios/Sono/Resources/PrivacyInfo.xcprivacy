@@ -3,7 +3,7 @@
 <!--
   Privacy manifest. SonoCode collects no data, does no tracking and makes no network
   connections; the microphone's sound is decoded on the device and never stored. Required-reason APIs:
-  - UserDefaults: the app's own settings (language, speed, sound, volume, reader view). CA92.1
+  - UserDefaults: the app's own settings (language, speed, volume, reader view). CA92.1
   - File timestamps: fstat/stat from Rust's standard library when the core reads files in the
     app's container (files opened in the app). C617.1
 -->

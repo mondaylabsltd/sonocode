@@ -30,7 +30,7 @@ Keys: Space pauses and plays on the send screen, Esc goes back home, ⌘↵ (Ctr
 
 The same as environment variables: `SONO_MUTE=1`, `SONO_NO_MIC=1`.
 
-`--script "<cmds>"` (or `SONO_SCRIPT`) drives the app, commands separated by `;`: `nav:<home|send|receive>`, `lang`, `tab:<file|text>`, `text:<s>`, `sendtext`, `json`, `file:<path>`, `demo:<bytes>`, `play`, `close`, `speed:<robust|normal|fast|fastest|max>`, `style:<signal|genie|chimes|plain>`, `volume:<0.05..1>`, `listen`, `stop`, `again`, `pretty:<0|1>`, `wrap`, `font:<±n>`, `size:<w>x<h>`, `wait:<s>`, `diag` (prints the state), `quit`, and `loopback:<text>`, `loopback-json`, `loopback-file:<path>`: a second, private core sends the content and its samples go straight into this one's receiver, so a whole transfer runs with no speaker and no microphone. `SONO_WINDOW_AT="x,y"` places the window.
+`--script "<cmds>"` (or `SONO_SCRIPT`) drives the app, commands separated by `;`: `nav:<home|send|receive>`, `lang`, `tab:<file|text>`, `text:<s>`, `sendtext`, `json`, `file:<path>`, `demo:<bytes>`, `play`, `close`, `speed:<robust|normal|fast>`, `volume:<0.05..1>`, `listen`, `stop`, `again`, `pretty:<0|1>`, `wrap`, `font:<±n>`, `size:<w>x<h>`, `wait:<s>`, `diag` (prints the state), `quit`, and `loopback:<text>`, `loopback-json`, `loopback-file:<path>`: a second, private core sends the content and its samples go straight into this one's receiver, so a whole transfer runs with no speaker and no microphone. `SONO_WINDOW_AT="x,y"` places the window.
 
 ```sh
 ./target/release/sonocode --mute --script "nav:send;tab:text;text:Hello;sendtext"

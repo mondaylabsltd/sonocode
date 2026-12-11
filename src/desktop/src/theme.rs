@@ -18,7 +18,6 @@ pub const FAINT: u32 = 0x5c6476;
 pub const ACCENT: u32 = 0x7c9cff;
 pub const ACCENT2: u32 = 0x5ee6c3;
 pub const VIOLET: u32 = 0x9b7cff;
-pub const WARM: u32 = 0xffb86b;
 pub const RED: u32 = 0xff6b7d;
 /// Bars of a microphone that hears no sender yet.
 pub const IDLE_BAR: u32 = 0x3a4258;

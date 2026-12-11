@@ -46,27 +46,11 @@ pub fn render(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> A
             .flex()
             .flex_wrap()
             .gap(px(10.))
-            .child(stat(root.t("quality"), r.quality_text.clone()))
-            .child(stat(root.t("senderSpeed"), r.sender_text.clone()))
+            .child(stat(root.t("messages"), r.messages_text.clone()))
             .child(stat(root.t("rateNow"), r.rate_text.clone()))
             .child(stat(root.t("level"), r.level_text.clone()))
             .into_any_element(),
     );
-    if let Some(a) = &r.advice {
-        let color = if a.warn { WARM } else { ACCENT };
-        items.push(
-            div()
-                .px(px(14.))
-                .py(px(12.))
-                .rounded(px(RADIUS_SM))
-                .bg(tint(color, 0.08))
-                .border_1()
-                .border_color(tint(color, if a.warn { 0.3 } else { 0.25 }))
-                .text_size(px(14.))
-                .child(a.text.clone())
-                .into_any_element(),
-        );
-    }
     if r.checksum {
         items.push(err(root.t("checksum")).into_any_element());
     }
@@ -74,11 +58,7 @@ pub fn render(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> A
         items.push(err(refused.clone()).into_any_element());
     }
     let rt = root.rt.clone();
-    let mut row = div().flex().items_center().gap(px(10.)).child(button("stop", root.t("recvStop"), Btn::Normal, false, true, move |_, _| rt.dispatch(Event::StopListening)));
-    if let Some(clock) = &r.clock_text {
-        row = row.child(tip(format!("{}: {clock}", root.t("clock"))));
-    }
-    items.push(row.into_any_element());
+    items.push(div().flex().items_center().gap(px(10.)).child(button("stop", root.t("recvStop"), Btn::Normal, false, true, move |_, _| rt.dispatch(Event::StopListening))).into_any_element());
     page("recv", items)
 }
 

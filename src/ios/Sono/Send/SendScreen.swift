@@ -4,7 +4,7 @@ import UIKit
 import UniformTypeIdentifiers
 
 /// The sender (the website's send page): choose a file or type a message; then a stage with the
-/// live spectrum of what plays, three numbers and Pause / Stop. Speed, sound and volume stay
+/// live spectrum of what plays, three numbers and Pause / Stop. Speed and volume stay
 /// below in every phase.
 struct SendScreen: View {
     @Environment(AppModel.self) private var model
@@ -222,7 +222,7 @@ struct Stage: View {
 
 // MARK: - settings
 
-/// Speed (five choices with their rates), sound and volume.
+/// Speed (three choices with their rates, and the speed tip) and volume.
 private struct SendSettings: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -234,17 +234,12 @@ private struct SendSettings: View {
         VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 8) {
                 FieldLabel(text: model.t("speed"))
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: typeSize.isAccessibilitySize ? 2 : 3), spacing: 8) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: typeSize.isAccessibilitySize ? 1 : 3), spacing: 8) {
                     ForEach(send.speeds, id: \.self) { sp in
                         SpeedButton(option: sp, selected: sp.id == send.speed) { model.dispatch(Ev.speed(sp.id)) }
                     }
                 }
-            }
-            VStack(alignment: .leading, spacing: 8) {
-                FieldLabel(text: model.t("sound"))
-                Segmented(items: [("signal", model.t("styleSignal")), ("genie", model.t("styleGenie")), ("chimes", model.t("styleChimes")), ("plain", model.t("stylePlain"))],
-                          selected: send.style, fill: true) { model.dispatch(Ev.style($0)) }
-                Tip(text: model.t("styleTip"))
+                Tip(text: model.t("speedTip"))
             }
             VStack(alignment: .leading, spacing: 4) {
                 FieldLabel(text: "\(model.t("volume")) · \(editing ? "\(Int((volume * 100).rounded()))%" : send.volumeText)")

@@ -11,7 +11,7 @@
     "url": "https://github.com/mondaylabsltd/sonocode"
   },
   "scripts": {
-    "test": "node test/vectors.js --check && node test/test-core.js && node test/test-transfer.js && node test/test-phy.js && node test/test-rust.js",
+    "test": "node test/vectors.js --check && node test/test-core.js && node test/test-transfer.js && node test/test-rust.js",
     "vectors": "node test/vectors.js",
     "sim": "node test/phy-sim.js",
     "thresholds": "node test/thresholds.js",

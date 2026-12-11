@@ -3,7 +3,7 @@
 	import { t as tr, type Key } from '#lib/i18n';
 	import { fmtBytes, fmtTime } from '#lib/format';
 	import { BUILD } from '#lib/build';
-	import { SPEED_LIST, SPEEDS, payloadRate, type Speed } from '#lib/protocol';
+	import { SPEED_LIST, SPEEDS, type Speed } from '#lib/protocol';
 	import { SendController, TEXT_NAME } from '#lib/send/sender.svelte';
 	import Seo from '#lib/ui/Seo.svelte';
 	import TopBar from '#lib/ui/TopBar.svelte';
@@ -23,10 +23,9 @@
 	const source = $derived(tx ? tx.prefs.source : 'file');
 	const speed = $derived<Speed>(tx ? tx.prefs.speed : 'fast');
 	const volume = $derived(tx ? tx.prefs.volume : 0.9);
-	const style = $derived(tx ? tx.prefs.style : 'signal');
 	const textBytes = $derived(new TextEncoder().encode(text).length);
 	const speedName = (s: Speed) => t(`speed${s[0].toUpperCase()}${s.slice(1)}` as Key);
-	const rateOf = (s: Speed) => payloadRate(SPEEDS[s].mod, SPEEDS[s].rate);
+	const rateOf = (s: Speed) => SPEEDS[s].rate;
 
 	onMount(() => {
 		const c = new SendController();
@@ -239,19 +238,7 @@
 					</button>
 				{/each}
 			</div>
-		</div>
-		<div class="field">
-			<span>{t('sound')}</span>
-			<div class="row">
-				<div class="seg" role="group" aria-label={t('sound')}>
-					{#each [['signal', 'styleSignal'], ['genie', 'styleGenie'], ['chimes', 'styleMusic'], ['plain', 'stylePlain']] as const as [v, k] (v)}
-						<button type="button" aria-pressed={style === v} onclick={() => tx?.setStyle(v)}
-							>{t(k)}</button
-						>
-					{/each}
-				</div>
-				<span class="tip">{t('styleTip')}</span>
-			</div>
+			<span class="tip">{t('speedTip')}</span>
 		</div>
 		<label class="field">
 			<span>{t('volume')} · {Math.round(volume * 100)}%</span>

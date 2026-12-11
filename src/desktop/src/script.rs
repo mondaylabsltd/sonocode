@@ -2,8 +2,8 @@
 //! SONO_SCRIPT, commands separated by `;`:
 //!
 //!   nav:<home|send|receive>  lang  tab:<file|text>  text:<s>  sendtext  json  file:<path>
-//!   demo:<bytes>  play  close  speed:<robust|normal|fast|fastest|max>  style:<signal|genie|chimes|plain>
-//!   volume:<0.05..1>  listen  stop  again  pretty:<0|1>  wrap  font:<±n>  size:<w>x<h>
+//!   demo:<bytes>  play  close  speed:<robust|normal|fast>  volume:<0.05..1>
+//!   listen  stop  again  pretty:<0|1>  wrap  font:<±n>  size:<w>x<h>
 //!   wait:<seconds>  diag  quit
 //!   loopback:<text>  loopback-json  loopback-file:<path>
 //!
@@ -13,7 +13,7 @@
 
 use crate::app::Root;
 use gpui::{AsyncWindowContext, WeakEntity};
-use sono_app::app::{Event, Platform, Screen, SendPhase, SourceTab, Speed, Style};
+use sono_app::app::{Event, Platform, Screen, SendPhase, SourceTab, Speed};
 use sono_app::runtime::{Runtime, Update};
 use std::time::{Duration, Instant};
 
@@ -54,20 +54,9 @@ pub async fn run(this: WeakEntity<Root>, cx: &mut AsyncWindowContext, script: St
                 let value = match arg {
                     "robust" => Speed::Robust,
                     "normal" => Speed::Normal,
-                    "fastest" => Speed::Fastest,
-                    "max" => Speed::Max,
                     _ => Speed::Fast,
                 };
                 rt.dispatch(Event::SetSpeed { value });
-            }
-            "style" => {
-                let value = match arg {
-                    "chimes" => Style::Chimes,
-                    "plain" => Style::Plain,
-                    "genie" => Style::Genie,
-                    _ => Style::Signal,
-                };
-                rt.dispatch(Event::SetStyle { value });
             }
             "volume" => rt.dispatch(Event::SetVolume { value: arg.parse().unwrap_or(0.05) }),
             "listen" => rt.dispatch(Event::StartListening),
@@ -87,8 +76,8 @@ pub async fn run(this: WeakEntity<Root>, cx: &mut AsyncWindowContext, script: St
                 let progress = r.progress.as_ref().map_or(String::new(), |p| format!(" · {} {:.0}%", p.text, p.fraction * 100.0));
                 let done = v.done.as_ref().map_or(String::new(), |d| format!(" · done: {} {} {:?} {}", d.name, d.size_text, d.kind, d.time_text));
                 eprintln!(
-                    "[sono-diag] {:?} send {:?} playing={} played {} · recv {:?} {} · signal {} · sender {} · rate {} · level {}{progress}{done} · build {}",
-                    v.screen, v.send.phase, v.send.playing, v.send.played_text, r.phase, r.status_text, r.quality_text, r.sender_text, r.rate_text, r.level_text, v.build
+                    "[sono-diag] {:?} send {:?} playing={} played {} · recv {:?} {} · messages {} · rate {} · level {}{progress}{done} · build {}",
+                    v.screen, v.send.phase, v.send.playing, v.send.played_text, r.phase, r.status_text, r.messages_text, r.rate_text, r.level_text, v.build
                 );
             }
             "loopback" => loopback(&rt, cx, sono_app::content::TEXT_NAME.into(), arg.as_bytes().to_vec()).await,

@@ -21,19 +21,17 @@
 
 	const st = $derived(rx?.status ?? null);
 	const prog = $derived(st?.progress ?? null);
-	const heard = $derived(!!st?.sender && st.sender.age < 4);
+	const heard = $derived(st?.sinceHeard != null && st.sinceHeard < 6);
 	const frac = $derived(
 		prog && prog.needed ? Math.min(1, prog.received / prog.needed) : prog && prog.done ? 1 : 0
 	);
-	// payload bytes per second over the last 10 s (168-byte packets)
-	const rate = $derived(st ? (st.recent * 168) / Math.min(10, Math.max(1, st.seconds)) : 0);
+	// file bytes per second over the last 10 s (128-byte packets)
+	const rate = $derived(st ? (st.recent * 128) / Math.min(10, Math.max(1, st.seconds)) : 0);
 	const left = $derived(
-		prog && prog.needed && rate > 0 ? ((prog.needed - prog.received) * 168) / rate : NaN
+		prog && prog.needed && rate > 0 ? ((prog.needed - prog.received) * 128) / rate : NaN
 	);
-	const advice = $derived(rx ? rx.advice : { kind: 'none' as const });
 	const res = $derived(rx?.result ?? null);
 	const json = $derived(res?.text != null && isJson(res.text));
-	const speedName = (s: string) => t(`speed${s[0].toUpperCase()}${s.slice(1)}` as Key);
 
 	onMount(() => {
 		const c = new RecvController();
@@ -198,16 +196,13 @@
 					</div>
 					<div class="bar"><i style={`width:${(frac * 100).toFixed(1)}%`}></i></div>
 				</div>
-			{:else if !heard}
+			{:else if !heard && !st?.messages}
 				<p class="tip">{t('waiting')}</p>
 			{/if}
 
 			<div class="stats">
 				<div class="stat">
-					<span>{t('quality')}</span><b>{st?.sender ? `${st.sender.snr.toFixed(0)} dB` : '–'}</b>
-				</div>
-				<div class="stat">
-					<span>{t('senderSpeed')}</span><b>{st?.sender ? st.sender.name : '–'}</b>
+					<span>{t('messages')}</span><b>{st ? st.messages : '–'}</b>
 				</div>
 				<div class="stat">
 					<span>{t('rateNow')}</span><b>{rate ? `${fmtBytes(rate)}/s` : '–'}</b>
@@ -219,16 +214,10 @@
 				</div>
 			</div>
 
-			{#if advice.kind === 'weak'}
-				<div class="advice warn">{t('adviceWeak')}</div>
-			{:else if advice.kind === 'faster' && advice.speed}
-				<div class="advice">{t('adviceFaster', { s: speedName(advice.speed) })}</div>
-			{/if}
 			{#if rx.checksumFails}<p class="tip err">{t('checksum')}</p>{/if}
 
 			<div class="row">
 				<button type="button" class="btn" onclick={() => rx?.stop()}>{t('recvStop')}</button>
-				{#if st?.drift != null}<span class="tip">{t('clock')}: {st.drift.toFixed(0)} ppm</span>{/if}
 			</div>
 		{/if}
 	</main>

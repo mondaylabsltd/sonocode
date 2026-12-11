@@ -74,6 +74,8 @@ export default defineConfig({
 				mode: 'hash',
 				directives: {
 					'default-src': ['self'],
+					// (ggwave, the physical layer, runs in workers: it compiles code at startup, which
+					// this policy does not allow on the page)
 					'script-src': ['self', ...(appScripts as `sha256-${string}`[])],
 					'worker-src': ['self'],
 					'connect-src': ['self', 'blob:'],

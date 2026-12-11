@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -99,34 +100,14 @@ private fun Listening(model: AppModel, r: RecvVM) {
     } else if (r.waiting) {
         Tip(model.t("waiting"))
     }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Stat(model.t("quality"), r.qualityText, Modifier.weight(1f))
-        Stat(model.t("senderSpeed"), r.senderText, Modifier.weight(1f))
-    }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Stat(model.t("rateNow"), r.rateText, Modifier.weight(1f))
-        Stat(model.t("level"), r.levelText, Modifier.weight(1f))
-    }
-    r.advice?.let { a ->
-        val tint = if (a.warn) Sono.warm else Sono.accent
-        val shape = RoundedCornerShape(Sono.radiusSm)
-        Text(
-            a.text, color = Sono.text, fontSize = 14.sp, lineHeight = 20.sp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(shape)
-                .background(tint.copy(alpha = 0.08f))
-                .border(1.dp, tint.copy(alpha = if (a.warn) 0.3f else 0.25f), shape)
-                .padding(horizontal = 14.dp, vertical = 12.dp)
-                .semantics { liveRegion = LiveRegionMode.Polite },
-        )
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Stat(model.t("messages"), r.messagesText, Modifier.weight(1f).fillMaxHeight())
+        Stat(model.t("rateNow"), r.rateText, Modifier.weight(1f).fillMaxHeight())
+        Stat(model.t("level"), r.levelText, Modifier.weight(1f).fillMaxHeight())
     }
     if (r.checksum) Tip(model.t("checksum"), color = Sono.red)
     r.refused?.let { Tip(it, color = Sono.red) }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        SonoButton(model.t("recvStop")) { model.dispatch(Ev.stopListening) }
-        r.clockText?.let { Tip("${model.t("clock")}: $it") }
-    }
+    SonoButton(model.t("recvStop")) { model.dispatch(Ev.stopListening) }
 }
 
 /** The website's `.bar`: teal→blue fill in a rounded track. */

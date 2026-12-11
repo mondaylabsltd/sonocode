@@ -92,6 +92,7 @@ private struct StartPanel: View {
 
 private struct Listening: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var typeSize
     let recv: RecvVM
 
     var body: some View {
@@ -126,41 +127,20 @@ private struct Listening: View {
                 Text(refused).font(.subheadline).foregroundStyle(Theme.red).fixedSize(horizontal: false, vertical: true)
             }
 
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                StatTile(label: model.t("quality"), value: recv.qualityText)
-                StatTile(label: model.t("senderSpeed"), value: recv.senderText)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: typeSize.isAccessibilitySize ? 1 : 3), spacing: 10) {
+                StatTile(label: model.t("messages"), value: recv.messagesText)
                 StatTile(label: model.t("rateNow"), value: recv.rateText)
                 StatTile(label: model.t("level"), value: recv.levelText)
             }
 
-            if let a = recv.advice {
-                let tint = a.warn ? Theme.warm : Theme.accent
-                Label {
-                    Text(a.text).fixedSize(horizontal: false, vertical: true)
-                } icon: {
-                    Image(systemName: a.warn ? "exclamationmark.triangle" : "hare").foregroundStyle(tint)
-                }
-                .font(.subheadline)
-                .foregroundStyle(Theme.text)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: Theme.radiusSm, style: .continuous).fill(tint.opacity(0.08)))
-                .overlay(RoundedRectangle(cornerRadius: Theme.radiusSm, style: .continuous).stroke(tint.opacity(0.3), lineWidth: 1))
-            }
             if recv.checksum {
                 Text(model.t("checksum")).font(.subheadline).foregroundStyle(Theme.red).fixedSize(horizontal: false, vertical: true)
             }
 
-            FlowRow(spacing: 14) {
-                Button { model.dispatch(Ev.stopListening) } label: {
-                    Label(model.t("recvStop"), systemImage: "stop.fill")
-                }
-                .buttonStyle(SonoButtonStyle())
-                if let clock = recv.clockText {
-                    Text("\(model.t("clock")): \(clock)").font(.footnote).monospacedDigit().foregroundStyle(Theme.muted)
-                }
+            Button { model.dispatch(Ev.stopListening) } label: {
+                Label(model.t("recvStop"), systemImage: "stop.fill")
             }
+            .buttonStyle(SonoButtonStyle())
         }
     }
 }

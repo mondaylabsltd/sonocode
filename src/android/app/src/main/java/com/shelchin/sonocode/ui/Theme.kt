@@ -209,13 +209,16 @@ fun Tip(text: String, modifier: Modifier = Modifier, color: Color = Sono.muted) 
 /** One number with its name (the website's `.stat`). */
 @Composable
 fun Stat(label: String, value: String, modifier: Modifier = Modifier) {
+    // a long label ("Messages heard" in a third of a phone) wraps; in a row of equal-height
+    // stats (height(IntrinsicSize.Min) + fillMaxHeight) the values stay on one baseline
     Column(
         modifier
             .panel(Sono.radiusSm, Sono.bg2)
             .semantics(mergeDescendants = true) {}
             .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.SpaceBetween,
     ) {
-        Text(label, color = Sono.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(label, color = Sono.muted, fontSize = 12.sp, lineHeight = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Text(value, color = Sono.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

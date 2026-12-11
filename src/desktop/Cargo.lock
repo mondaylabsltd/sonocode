@@ -5207,6 +5207,9 @@ dependencies = [
 [[package]]
 name = "sonocode"
 version = "0.1.0"
+dependencies = [
+ "cc",
+]
 
 [[package]]
 name = "sonocode-desktop"

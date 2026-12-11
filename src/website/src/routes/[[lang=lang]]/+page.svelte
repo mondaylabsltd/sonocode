@@ -1,14 +1,8 @@
 <script lang="ts">
 	import { path, t as tr, type Key } from '#lib/i18n';
 	import { onDestroy } from 'svelte';
-	import {
-		payloadRate,
-		SPEEDS,
-		SPEED_LIST,
-		Sender,
-		preparePayload,
-		SAMPLE_RATE
-	} from '#lib/protocol';
+	import { SPEEDS, SPEED_LIST, SAMPLE_RATE } from '#lib/protocol';
+	import { SendSound } from '#lib/send/sound';
 	import { fmtBytes } from '#lib/format';
 	import { REPO, specUrl } from '#lib/build';
 	import Seo from '#lib/ui/Seo.svelte';
@@ -24,7 +18,7 @@
 		key: s,
 		label: `speed${s[0].toUpperCase()}${s.slice(1)}` as Key,
 		use: `use${s[0].toUpperCase()}${s.slice(1)}` as Key,
-		rate: payloadRate(SPEEDS[s].mod, SPEEDS[s].rate)
+		rate: SPEEDS[s].rate
 	}));
 	// bar heights of the hero picture (a still spectrum, animated by CSS)
 	const bars = Array.from({ length: 28 }, (_, i) => {
@@ -32,7 +26,8 @@
 		const h = 0.35 + 0.65 * Math.sin(Math.PI * x) * (0.75 + 0.25 * Math.sin(i * 1.7));
 		return { h: Math.round(h * 150), d: ((i * 0.137) % 1.6).toFixed(2) };
 	});
-	// A sample: four frames of real SonoCode sound (Fast, the default Signal sound), made here and played once.
+	// A sample: a short text as real SonoCode sound (a ggwave message at Fast), made here and
+	// played twice.
 	let sample: AudioContext | null = $state(null);
 	async function listen() {
 		if (sample) return stopSample();
@@ -43,16 +38,22 @@
 		if (nav.audioSession) nav.audioSession.type = 'playback';
 		const ctx = new C({ sampleRate: SAMPLE_RATE });
 		sample = ctx;
-		const data = new TextEncoder().encode('SonoCode sample '.repeat(400));
-		const tx = new Sender(await preparePayload(data, 'sample.txt'), { ...SPEEDS.fast });
-		const parts = Array.from({ length: 4 }, () => tx.nextChunk());
+		const data = new TextEncoder().encode('Hello from SonoCode! https://sonocode.link');
+		const sound = new SendSound();
+		await sound.start('message.txt', data, true, 'fast');
+		const parts = [await sound.next(), await sound.next()];
+		sound.destroy();
 		const buf = ctx.createBuffer(
 			1,
 			parts.reduce((a, p) => a + p.length, 0),
 			SAMPLE_RATE
 		);
 		const ch = buf.getChannelData(0);
-		parts.forEach((p, i) => ch.set(p, i * p.length));
+		let at = 0;
+		for (const p of parts) {
+			ch.set(p, at);
+			at += p.length;
+		}
 		const src = ctx.createBufferSource();
 		const gain = ctx.createGain();
 		src.buffer = buf;

@@ -1,22 +1,25 @@
 //! The real-time audio paths.
 //!
-//! - [`SendAudio`]: a producer thread keeps about three seconds of the sender's sound ready; the
+//! - [`SendAudio`]: a producer thread keeps the next ggwave message ready (at least three
+//!   seconds of sound); the
 //!   platform's audio callback pulls from it with [`SendAudio::pull`] at the output's own rate.
 //!   Volume changes, starts and pauses are faded, so nothing ever clicks.
 //! - [`RecvAudio`]: the microphone's samples go to a decoder thread (converted to 48 kHz when
 //!   needed), which reports the receiver's status and the received file.
 //! - [`spectrum`]: bars for the screens, from the last samples played or heard.
 
-use crate::app::{RecvStatus, Speed, Style};
+use crate::app::{RecvStatus, Speed};
+use crate::content::TEXT_NAME;
 use sono::fft::fft;
-use sono::phy::{FRAME_LEN, FS};
 use sono::resample::RateConverter;
-use sono::transfer::{prepare, AudioReceiver, Finish, Sender};
+use sono::transfer::{prepare, prepare_message, AudioReceiver, Finish, Sender};
 use std::collections::VecDeque;
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender as Tx};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
+const FS: usize = sono::transfer::FS as usize;
+const AHEAD: usize = 3 * FS; // samples kept ready
 const RING: usize = 4096;
 const BARS: usize = 32;
 
@@ -83,8 +86,8 @@ struct SendState {
     /// samples played (48 kHz) since the transfer started
     played: u64,
     generation: u64,
-    /// the speed and the style the next frame takes (the producer applies them)
-    want: ((u8, u8), sono::transfer::Style),
+    /// the ggwave protocol the next message takes (the producer applies it)
+    want: u8,
 }
 
 pub struct SendAudio {
@@ -113,7 +116,7 @@ impl SendAudio {
                 converted: VecDeque::new(),
                 played: 0,
                 generation: 0,
-                want: ((3, 1), sono::transfer::Style::Signal),
+                want: Speed::default().wire(),
             }),
             Condvar::new(),
         ));
@@ -122,14 +125,17 @@ impl SendAudio {
         SendAudio { state, ring: Arc::new(Mutex::new(Ring::default())) }
     }
 
-    /// Prepare `bytes` (DEFLATE when it helps) and start a sender, paused. Returns
-    /// (payload bytes, estimated seconds). Runs on the caller's thread.
-    pub fn start(&self, name: &str, bytes: &[u8], speed: Speed, style: Style) -> (u64, f64) {
-        let prepared = prepare(bytes, name, true);
-        let (m, r) = speed.wire();
+    /// Prepare `bytes` and start a sender, paused: a typed text short enough goes as one plain
+    /// ggwave message, anything else as packets (DEFLATE when it helps). Returns (bytes on the
+    /// air, estimated seconds, plain message). Runs on the caller's thread.
+    pub fn start(&self, name: &str, bytes: &[u8], speed: Speed) -> (u64, f64, bool) {
+        let prepared = if name == TEXT_NAME { prepare_message(bytes, name) } else { prepare(bytes, name, true) };
+        let protocol = speed.wire();
         let tid = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(7) ^ 0x5a5a) as u16;
-        let sender = Sender::new(&prepared, m, r, style.wire(), tid).expect("valid speed");
+        let sender = Sender::new(&prepared, protocol, tid).expect("valid speed");
         let est = sender.estimate();
+        let plain = prepared.message.is_some();
+        let on_air = prepared.message.as_ref().map_or(prepared.payload.len(), |m| m.len()) as u64;
         let (lock, cv) = &*self.state;
         let mut st = lock.lock().unwrap();
         st.sender = Some(sender);
@@ -139,9 +145,9 @@ impl SendAudio {
         st.played = 0;
         st.playing = false;
         st.generation += 1;
-        st.want = ((m, r), style.wire());
+        st.want = protocol;
         cv.notify_all();
-        (prepared.payload.len() as u64, est)
+        (on_air, est, plain)
     }
 
     pub fn stop(&self) {
@@ -165,13 +171,9 @@ impl SendAudio {
         self.state.0.lock().unwrap().volume = v.clamp(0.0, 1.0);
     }
 
-    /// From the next frame on; receivers keep their progress.
+    /// From the next message on; receivers keep their progress.
     pub fn set_speed(&self, speed: Speed) {
-        self.state.0.lock().unwrap().want.0 = speed.wire();
-    }
-
-    pub fn set_style(&self, style: Style) {
-        self.state.0.lock().unwrap().want.1 = style.wire();
+        self.state.0.lock().unwrap().want = speed.wire();
     }
 
     /// Seconds played since the transfer started.
@@ -189,7 +191,7 @@ impl SendAudio {
             st.conv = None;
             st.converted.clear();
         }
-        // (while the producer makes a frame it holds the sender: that is not a pause)
+        // (while the producer makes a message it holds the sender: that is not a pause)
         let target = if st.playing && (st.sender.is_some() || st.busy) { st.volume } else { 0.0 };
         let mut out = vec![0.0f32; frames];
         if st.gain == 0.0 && target == 0.0 {
@@ -239,14 +241,12 @@ fn produce(state: Arc<(Mutex<SendState>, Condvar)>) {
     let (lock, cv) = &*state;
     loop {
         let mut st = lock.lock().unwrap();
-        while st.sender.is_none() || st.busy || st.ready.len() >= FRAME_LEN + FRAME_LEN / 2 {
+        while st.sender.is_none() || st.busy || st.ready.len() >= AHEAD {
             st = cv.wait(st).unwrap();
         }
         let mut sender = st.sender.take().unwrap();
         let generation = st.generation;
-        let ((m, r), style) = st.want;
-        sender.set_speed(m, r);
-        sender.style = style;
+        sender.set_speed(st.want);
         st.busy = true;
         drop(st);
         let chunk = sender.next_chunk();
@@ -294,13 +294,13 @@ impl RecvAudio {
                 let mut rx_audio = AudioReceiver::new();
                 let mut conv: Option<(u32, RateConverter)> = None;
                 let mut samples = 0u64;
-                let mut last_frame: Option<(u8, u8, f64, u64)> = None;
+                let mut last_heard: Option<u64> = None;
                 let mut recent: VecDeque<Instant> = VecDeque::new();
                 let started = Instant::now();
                 let mut last_report = Instant::now();
                 loop {
                     let msg = rx.recv_timeout(Duration::from_millis(250));
-                    let mut frames_now = false;
+                    let mut heard_now = false;
                     match msg {
                         Ok(Msg::Stop) | Err(RecvTimeoutError::Disconnected) => return,
                         Ok(Msg::Samples(x, r)) => {
@@ -315,19 +315,21 @@ impl RecvAudio {
                                 conv.as_mut().unwrap().1.push(&x)
                             };
                             samples += x48.len() as u64;
-                            for f in rx_audio.push(&x48) {
-                                frames_now = true;
-                                last_frame = Some((f.modulation, f.rate, f.snr, samples));
-                                let now = Instant::now();
-                                for p in &f.packets {
-                                    if p.ok {
-                                        recent.push_back(now);
-                                    }
+                            let before = rx_audio.stats().good_packets;
+                            if !rx_audio.push(&x48).is_empty() {
+                                heard_now = true;
+                                last_heard = Some(samples);
+                                for _ in before..rx_audio.stats().good_packets {
+                                    recent.push_back(Instant::now());
                                 }
                             }
                             match rx_audio.result() {
                                 Some(Finish::File { name, bytes }) => {
                                     report(RecvEvent::File { name, bytes, seconds: started.elapsed().as_secs_f64() });
+                                    return;
+                                }
+                                Some(Finish::Message { bytes }) => {
+                                    report(RecvEvent::File { name: TEXT_NAME.into(), bytes, seconds: started.elapsed().as_secs_f64() });
                                     return;
                                 }
                                 Some(Finish::ChecksumError) => report(RecvEvent::Checksum),
@@ -336,7 +338,7 @@ impl RecvAudio {
                         }
                         Err(RecvTimeoutError::Timeout) => {}
                     }
-                    if frames_now || last_report.elapsed() >= Duration::from_millis(250) {
+                    if heard_now || last_report.elapsed() >= Duration::from_millis(250) {
                         last_report = Instant::now();
                         while recent.front().is_some_and(|t| t.elapsed() > Duration::from_secs(10)) {
                             recent.pop_front();
@@ -346,10 +348,8 @@ impl RecvAudio {
                         report(RecvEvent::Status(Box::new(RecvStatus {
                             seconds: samples as f64 / FS as f64,
                             level: s.level,
-                            snr: s.snr,
-                            drift: s.drift,
-                            frames: s.frames,
-                            sender: last_frame.map(|(m, r, snr, at)| (m, r, snr, (samples - at) as f64 / FS as f64)),
+                            messages: s.messages,
+                            since_heard: last_heard.map(|at| (samples - at) as f64 / FS as f64),
                             recent: recent.len() as u32,
                             name: p.as_ref().and_then(|p| p.name.clone()),
                             size: p.as_ref().and_then(|p| p.size.map(|s| s as u64)),

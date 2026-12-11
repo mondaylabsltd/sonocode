@@ -9,7 +9,8 @@ use crate::content::{Classified, Kind};
 use crate::format;
 use crate::i18n::{t, Lang};
 use serde::{Deserialize, Serialize};
-use sono::transfer::{payload_rate, Style as WireStyle, SPEEDS};
+use sono::packet::PKT_OVERHEAD;
+use sono::transfer::{message_samples, payload_rate, FS, PACKET_T, SPEEDS};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -37,6 +38,7 @@ pub enum SourceTab {
     Text,
 }
 
+/// The speeds: ggwave's audible protocols Normal, Fast and Fastest.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Speed {
@@ -44,58 +46,23 @@ pub enum Speed {
     Normal,
     #[default]
     Fast,
-    Fastest,
-    Max,
 }
 
 impl Speed {
-    pub const ALL: [Speed; 5] = [Speed::Robust, Speed::Normal, Speed::Fast, Speed::Fastest, Speed::Max];
+    pub const ALL: [Speed; 3] = [Speed::Robust, Speed::Normal, Speed::Fast];
 
-    /// (modulation, code rate)
-    pub fn wire(self) -> (u8, u8) {
-        let s = SPEEDS[self as usize];
-        (s.1, s.2)
+    /// The ggwave protocol.
+    pub fn wire(self) -> u8 {
+        SPEEDS[self as usize].1
     }
 
     pub fn label_key(self) -> &'static str {
-        ["speedRobust", "speedNormal", "speedFast", "speedFastest", "speedMax"][self as usize]
+        ["speedRobust", "speedNormal", "speedFast"][self as usize]
     }
 
-    /// Payload bytes per second.
+    /// File bytes per second.
     pub fn rate(self) -> f64 {
-        let (m, r) = self.wire();
-        payload_rate(m, r)
-    }
-
-    /// The SNR the receiver measures that this speed needs, with about 2.5 dB of margin
-    /// (genie style; the signal style needs up to 0.8 dB less; test/thresholds.js).
-    fn needs_db(self) -> f64 {
-        [5.5, 9.5, 12.5, 16.0, 17.5][self as usize]
-    }
-
-    fn from_wire(modulation: u8, rate: u8) -> Option<Speed> {
-        Speed::ALL.into_iter().find(|s| s.wire() == (modulation, rate))
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Style {
-    #[default]
-    Signal,
-    Genie,
-    Chimes,
-    Plain,
-}
-
-impl Style {
-    pub fn wire(self) -> WireStyle {
-        match self {
-            Style::Signal => WireStyle::Signal,
-            Style::Genie => WireStyle::Genie,
-            Style::Chimes => WireStyle::Chimes,
-            Style::Plain => WireStyle::Plain,
-        }
+        payload_rate(self.wire())
     }
 }
 
@@ -119,7 +86,6 @@ impl Default for ReaderPrefs {
 pub struct Prefs {
     pub lang: Option<Lang>,
     pub speed: Speed,
-    pub style: Style,
     pub volume: f32,
     pub source: SourceTab,
     pub reader: ReaderPrefs,
@@ -127,7 +93,7 @@ pub struct Prefs {
 
 impl Default for Prefs {
     fn default() -> Self {
-        Prefs { lang: None, speed: Speed::Fast, style: Style::Signal, volume: 0.9, source: SourceTab::File, reader: ReaderPrefs::default() }
+        Prefs { lang: None, speed: Speed::Fast, volume: 0.9, source: SourceTab::File, reader: ReaderPrefs::default() }
     }
 }
 
@@ -243,9 +209,8 @@ pub enum EngineCmd {
     /// Make the typed text the source.
     LoadText(String),
     /// Prepare the loaded source and start a sender (paused until `Play`).
-    StartSender { speed: Speed, style: Style },
+    StartSender { speed: Speed },
     SetSpeed(Speed),
-    SetStyle(Style),
     SetVolume(f32),
     Play,
     Pause,
@@ -269,11 +234,10 @@ pub struct RecvStatus {
     pub seconds: f64,
     /// RMS of the last samples
     pub level: f64,
-    pub snr: Option<f64>,
-    pub drift: Option<f64>,
-    pub frames: u64,
-    /// the last frame read: modulation, code rate, SNR, seconds since
-    pub sender: Option<(u8, u8, f64, f64)>,
+    /// ggwave messages heard
+    pub messages: u64,
+    /// seconds since the last message was heard
+    pub since_heard: Option<f64>,
     /// good packets in the last 10 seconds
     pub recent: u32,
     pub name: Option<String>,
@@ -299,7 +263,6 @@ pub enum Event {
     PickMedia,
     SendText,
     SetSpeed { value: Speed },
-    SetStyle { value: Style },
     SetVolume { value: f32 },
     TogglePlay,
     CloseSend,
@@ -324,7 +287,7 @@ pub enum Event {
     #[serde(skip)]
     SourceFailed { message: String },
     #[serde(skip)]
-    SenderReady { payload: u64, estimate: f64 },
+    SenderReady { payload: u64, estimate: f64, plain: bool },
     #[serde(skip)]
     Played { seconds: f64 },
     #[serde(skip)]
@@ -364,6 +327,8 @@ pub struct SendModel {
     pub size: u64,
     pub payload: u64,
     pub estimate: f64,
+    /// a short text sent as one plain ggwave message
+    pub plain: bool,
     pub playing: bool,
     pub played: f64,
     pub error: Option<String>,
@@ -507,7 +472,7 @@ impl Model {
                 };
                 self.send.size = size;
                 self.send.error = None;
-                out.push(Cmd::Engine(EngineCmd::StartSender { speed: self.prefs.speed, style: self.prefs.style }));
+                out.push(Cmd::Engine(EngineCmd::StartSender { speed: self.prefs.speed }));
                 out.push(Cmd::Engine(EngineCmd::SetVolume(self.prefs.volume)));
             }
             Event::SourceFailed { message } => {
@@ -515,13 +480,19 @@ impl Model {
                 self.send.error = Some(if message.is_empty() { t(self.lang, "readFailed").into() } else { message });
                 out.push(haptic(HapticKind::Error));
             }
-            Event::SenderReady { payload, estimate } => {
+            Event::SenderReady { payload, estimate, plain } => {
                 if self.send.phase != SendPhase::Preparing {
                     return out;
                 }
                 self.send.phase = SendPhase::Ready;
                 self.send.payload = payload;
                 self.send.estimate = estimate;
+                self.send.plain = plain;
+                // the speed may have changed while the sender was being made
+                if estimate_for(payload, self.prefs.speed.wire(), plain) != estimate {
+                    self.send.estimate = estimate_for(payload, self.prefs.speed.wire(), plain);
+                    out.push(Cmd::Engine(EngineCmd::SetSpeed(self.prefs.speed)));
+                }
                 self.send.playing = true;
                 self.send.played = 0.0;
                 out.push(Cmd::Shell(ShellOp::SpeakerStart));
@@ -536,16 +507,7 @@ impl Model {
                 out.push(haptic(HapticKind::Selection));
                 if self.sending() {
                     out.push(Cmd::Engine(EngineCmd::SetSpeed(value)));
-                    let (m, r) = value.wire();
-                    self.send.estimate = estimate_for(self.send.payload, m, r);
-                }
-            }
-            Event::SetStyle { value } => {
-                self.prefs.style = value;
-                out.push(self.save());
-                out.push(haptic(HapticKind::Selection));
-                if self.sending() {
-                    out.push(Cmd::Engine(EngineCmd::SetStyle(value)));
+                    self.send.estimate = estimate_for(self.send.payload, value.wire(), self.send.plain);
                 }
             }
             Event::SetVolume { value } => {
@@ -595,9 +557,9 @@ impl Model {
             }
             Event::Status(s) => {
                 if self.recv.phase == RecvPhase::Listening {
-                    let heard_before = self.recv.status.sender.is_some_and(|x| x.3 < 4.0);
+                    let heard_before = heard(&self.recv.status);
                     self.recv.status = *s;
-                    if !heard_before && self.recv.status.sender.is_some_and(|x| x.3 < 4.0) {
+                    if !heard_before && heard(&self.recv.status) {
                         out.push(haptic(HapticKind::Light));
                     }
                 }
@@ -677,7 +639,6 @@ impl Model {
             played_text: format::time(s.played),
             playing: s.playing,
             speed: self.prefs.speed,
-            style: self.prefs.style,
             volume: self.prefs.volume,
             volume_text: format!("{}%", (self.prefs.volume * 100.0).round()),
             speeds: Speed::ALL.iter().map(|&sp| SpeedOption { id: sp, label: tr(sp.label_key()), rate_text: format!("{}/s", format::bytes(sp.rate())) }).collect(),
@@ -685,28 +646,20 @@ impl Model {
         };
         let r = &self.recv;
         let st = &r.status;
-        let heard = st.sender.is_some_and(|x| x.3 < 4.0);
+        let heard = heard(st);
         let fraction = match (st.needed, st.size) {
             (Some(n), _) if n > 0 => (st.received as f64 / n as f64).min(1.0),
             _ => 0.0,
         };
-        let rate = st.recent as f64 * 168.0 / st.seconds.clamp(1.0, 10.0);
+        let rate = st.recent as f64 * PACKET_T as f64 / st.seconds.clamp(1.0, 10.0);
         let progress = st.needed.filter(|&n| n > 0).map(|n| {
             let size = st.size.unwrap_or(0) as f64;
-            let left = if rate > 0.0 { (n.saturating_sub(st.received)) as f64 * 168.0 / rate } else { f64::NAN };
+            let left = if rate > 0.0 { (n.saturating_sub(st.received)) as f64 * PACKET_T as f64 / rate } else { f64::NAN };
             ProgressView {
                 name: format::safe_name(st.name.as_deref().unwrap_or("")),
                 text: format!("{} / {} {}", format::bytes(size * fraction), format::bytes(size), tr("receivedOf")),
                 fraction,
                 eta_text: if left.is_finite() { t(l, "eta").replace("{t}", &format::time(left)) } else { String::new() },
-            }
-        });
-        let advice = st.sender.filter(|x| x.3 < 6.0).and_then(|(m, rr, snr, _)| {
-            let best = Speed::ALL.into_iter().filter(|sp| snr >= sp.needs_db()).last();
-            match best {
-                None => Some(AdviceView { warn: true, text: tr("adviceWeak") }),
-                Some(b) if b.rate() > payload_rate(m, rr) * 1.15 => Some(AdviceView { warn: false, text: t(l, "adviceFaster").replace("{s}", t(l, b.label_key())) }),
-                _ => None,
             }
         });
         let recv = RecvView {
@@ -716,21 +669,11 @@ impl Model {
             mic_message: r.mic_message.clone(),
             heard,
             status_text: tr(if heard { "heard" } else { "listening" }),
-            waiting: !heard && progress.is_none(),
-            // real rooms give 0–35 dB; a digital loopback gives absurd numbers
-            quality_text: st.sender.map(|x| if x.2 >= 40.0 { "40+ dB".into() } else { format!("{:.0} dB", x.2) }).unwrap_or_else(|| "–".into()),
-            sender_text: st
-                .sender
-                .map(|(m, rr, _, _)| match Speed::from_wire(m, rr) {
-                    Some(sp) => tr(sp.label_key()),
-                    None => format!("{} {}", sono::phy::mod_name(m), sono::conv::RATES[rr as usize % 4].name),
-                })
-                .unwrap_or_else(|| "–".into()),
+            waiting: !heard && progress.is_none() && st.messages == 0,
+            messages_text: st.messages.to_string(),
             rate_text: if rate > 0.0 { format!("{}/s", format::bytes(rate)) } else { "–".into() },
             level_text: if st.level > 0.0 { format!("{:.0} dB", 20.0 * st.level.log10()) } else { "–".into() },
-            clock_text: st.drift.map(|d| format!("{:.0} ppm", if d.abs() < 0.5 { 0.0 } else { d })),
             progress,
-            advice,
             checksum: r.checksum,
             refused: st.refused.then(|| t(l, "refused").replace("{n}", &format::bytes(MAX_FILE as f64))),
         };
@@ -752,11 +695,20 @@ impl Model {
     }
 }
 
-/// Seconds of sound for a payload at a speed, with no frame lost.
-pub fn estimate_for(payload: u64, modulation: u8, rate: u8) -> f64 {
-    let l = sono::codec::layout(modulation, rate);
-    let k = (payload as usize).div_ceil(l.t).max(1);
-    ((k + 2).div_ceil(l.m) * sono::phy::FRAME_LEN) as f64 / sono::phy::FS as f64
+/// A message was heard in the last six seconds.
+fn heard(st: &RecvStatus) -> bool {
+    st.since_heard.is_some_and(|s| s < 6.0)
+}
+
+/// Seconds of sound for `payload` bytes on the air at a ggwave protocol, with no message lost
+/// (the sender's schedule: the descriptor before every 8 data packets).
+pub fn estimate_for(payload: u64, protocol: u8, plain: bool) -> f64 {
+    if plain {
+        return message_samples(protocol, payload as usize) as f64 / FS as f64;
+    }
+    let k = (payload as usize).div_ceil(PACKET_T).max(1);
+    let n = k + k.div_ceil(8) + 2;
+    (n * message_samples(protocol, 1 + PKT_OVERHEAD + PACKET_T)) as f64 / FS as f64
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -782,7 +734,6 @@ pub struct SendView {
     pub played_text: String,
     pub playing: bool,
     pub speed: Speed,
-    pub style: Style,
     pub volume: f32,
     pub volume_text: String,
     pub speeds: Vec<SpeedOption>,
@@ -801,13 +752,6 @@ pub struct ProgressView {
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct AdviceView {
-    pub warn: bool,
-    pub text: String,
-}
-
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
 pub struct RecvView {
     pub phase: RecvPhase,
     pub mic_error: Option<MicError>,
@@ -817,13 +761,11 @@ pub struct RecvView {
     pub status_text: String,
     /// no signal and no progress yet: show the hint
     pub waiting: bool,
-    pub quality_text: String,
-    pub sender_text: String,
+    /// ggwave messages heard
+    pub messages_text: String,
     pub rate_text: String,
     pub level_text: String,
-    pub clock_text: Option<String>,
     pub progress: Option<ProgressView>,
-    pub advice: Option<AdviceView>,
     pub checksum: bool,
     pub refused: Option<String>,
 }
@@ -857,4 +799,32 @@ pub struct ViewModel {
     pub send: SendView,
     pub recv: RecvView,
     pub done: Option<DoneView>,
+}
+
+#[cfg(test)]
+mod estimate_tests {
+    use super::*;
+
+    #[test]
+    fn the_estimate_follows_the_speed() {
+        let mut m = Model::default();
+        m.update(Event::SourceLoaded { name: "message.txt".into(), size: 38, text: Some("x".repeat(38)) });
+        m.update(Event::SenderReady { payload: 38, estimate: 1.9, plain: true });
+        m.update(Event::SetSpeed { value: Speed::Robust });
+        assert!(m.send.estimate > 3.0, "plain message at Robust: {}", m.send.estimate);
+        m.update(Event::SetSpeed { value: Speed::Fast });
+        assert!(m.send.estimate < 2.5, "plain message at Fast: {}", m.send.estimate);
+        let mut f = Model::default();
+        f.update(Event::SourceLoaded { name: "a.bin".into(), size: 1000, text: None });
+        f.update(Event::SenderReady { payload: 1000, estimate: 50.0, plain: false });
+        f.update(Event::SetSpeed { value: Speed::Robust });
+        assert!(f.send.estimate > 100.0, "1000 B at Robust: {}", f.send.estimate);
+        // a speed chosen while the sender is being made
+        let mut g = Model::default();
+        g.update(Event::SourceLoaded { name: "message.txt".into(), size: 38, text: Some("x".repeat(38)) });
+        g.update(Event::SetSpeed { value: Speed::Robust });
+        let out = g.update(Event::SenderReady { payload: 38, estimate: 1.9, plain: true });
+        assert!(g.send.estimate > 3.0, "{}", g.send.estimate);
+        assert!(out.contains(&Cmd::Engine(EngineCmd::SetSpeed(Speed::Robust))));
+    }
 }

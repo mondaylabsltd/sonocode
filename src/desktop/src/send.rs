@@ -1,5 +1,5 @@
 //! The sender (the website's send page): pick a file or type a message; then the stage with the
-//! live spectrum of what plays, the figures and the controls; always below, speed, sound and volume.
+//! live spectrum of what plays, the figures and the controls; always below, speed and volume.
 
 use crate::app::{h1, page, Root};
 use crate::theme::*;
@@ -7,7 +7,7 @@ use gpui::{
     div, percentage, prelude::*, px, Animation, AnimationExt, AnyElement, Context, ExternalPaths, FontWeight, SharedString, Transformation,
     Window,
 };
-use sono_app::app::{Event, SendPhase, SourceTab, Style};
+use sono_app::app::{Event, SendPhase, SourceTab};
 use std::time::Duration;
 
 pub fn render(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> AnyElement {
@@ -90,7 +90,6 @@ pub fn render(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> A
         items.push(err(e.clone()).into_any_element());
     }
     items.push(speeds(root));
-    items.push(sound(root));
     items.push(volume(root));
     items.push(tip(root.t("sendTip")).into_any_element());
     page("send", items)
@@ -145,7 +144,7 @@ fn preparing(label: &str) -> AnyElement {
         .into_any_element()
 }
 
-/// Speed: five choices with their rates (`.speeds`).
+/// Speed: three choices with their rates (`.speeds`), and the tip.
 fn speeds(root: &Root) -> AnyElement {
     let s = &root.view.send;
     let mut grid = div().w_full().flex().flex_wrap().gap(px(8.));
@@ -173,25 +172,7 @@ fn speeds(root: &Root) -> AnyElement {
                 .child(div().text_size(px(12.)).text_color(c(MUTED)).whitespace_nowrap().child(o.rate_text.clone())),
         );
     }
-    div().flex().flex_col().gap(px(8.)).child(field_label(root.t("speed"))).child(grid).into_any_element()
-}
-
-/// Sound: Signal, Genie, Chimes, Plain, and the tip.
-fn sound(root: &Root) -> AnyElement {
-    let rt = root.rt.clone();
-    let seg = segmented(
-        "style",
-        vec![(Style::Signal, root.t("styleSignal").into()), (Style::Genie, root.t("styleGenie").into()), (Style::Chimes, root.t("styleChimes").into()), (Style::Plain, root.t("stylePlain").into())],
-        root.view.send.style,
-        move |value, _, _| rt.dispatch(Event::SetStyle { value }),
-    );
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(8.))
-        .child(field_label(root.t("sound")))
-        .child(div().flex().flex_wrap().items_center().gap(px(10.)).child(seg).child(tip(root.t("styleTip")).flex_1().min_w(px(200.))))
-        .into_any_element()
+    div().flex().flex_col().gap(px(8.)).child(field_label(root.t("speed"))).child(grid).child(tip(root.t("speedTip"))).into_any_element()
 }
 
 /// Volume: a slider from 5 % to 100 % in steps of 5.

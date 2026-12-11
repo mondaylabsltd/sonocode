@@ -42,7 +42,7 @@ struct ViewModel: Decodable, Equatable {
 }
 
 struct SpeedVM: Decodable, Equatable, Hashable {
-    var id: String // robust | normal | fast | fastest | max
+    var id: String // robust | normal | fast
     var label: String
     var rateText: String
 }
@@ -61,7 +61,6 @@ struct SendVM: Decodable, Equatable {
     var playedText: String
     var playing: Bool
     var speed: String
-    var style: String // signal | genie | chimes | plain
     var volume: Float
     var volumeText: String
     var speeds: [SpeedVM]
@@ -75,11 +74,6 @@ struct ProgressVM: Decodable, Equatable {
     var etaText: String
 }
 
-struct AdviceVM: Decodable, Equatable {
-    var warn: Bool
-    var text: String
-}
-
 struct RecvVM: Decodable, Equatable {
     var phase: String // start | listening | done
     var micError: String? // denied | unavailable | failed
@@ -89,13 +83,11 @@ struct RecvVM: Decodable, Equatable {
     var statusText: String
     /// No signal and no progress yet: show the "No signal yet" hint.
     var waiting: Bool
-    var qualityText: String
-    var senderText: String
+    /// ggwave messages heard, e.g. "3"
+    var messagesText: String
     var rateText: String
     var levelText: String
-    var clockText: String?
     var progress: ProgressVM?
-    var advice: AdviceVM?
     var checksum: Bool
     var refused: String?
 }
@@ -132,7 +124,6 @@ enum Ev {
     static let pickMedia: [String: Any] = ["type": "pick_media"]
     static let sendText: [String: Any] = ["type": "send_text"]
     static func speed(_ v: String) -> [String: Any] { ["type": "set_speed", "value": v] }
-    static func style(_ v: String) -> [String: Any] { ["type": "set_style", "value": v] }
     static func volume(_ v: Float) -> [String: Any] { ["type": "set_volume", "value": v] }
     static let togglePlay: [String: Any] = ["type": "toggle_play"]
     static let closeSend: [String: Any] = ["type": "close_send"]

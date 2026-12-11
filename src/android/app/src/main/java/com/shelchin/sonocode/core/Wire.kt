@@ -62,8 +62,8 @@ data class SendVM(
     val estimateText: String = "",
     val playedText: String = "",
     val playing: Boolean = false,
+    /** "robust" | "normal" | "fast" */
     val speed: String,
-    val style: String,
     val volume: Float,
     val volumeText: String,
     val speeds: List<SpeedVM> = emptyList(),
@@ -72,9 +72,6 @@ data class SendVM(
 
 @Serializable
 data class ProgressVM(val name: String, val text: String, val fraction: Double, val etaText: String)
-
-@Serializable
-data class AdviceVM(val warn: Boolean, val text: String)
 
 @Serializable
 data class RecvVM(
@@ -87,13 +84,11 @@ data class RecvVM(
     val heard: Boolean = false,
     val statusText: String = "",
     val waiting: Boolean = false,
-    val qualityText: String = "–",
-    val senderText: String = "–",
+    /** ggwave messages heard so far, e.g. "3" */
+    val messagesText: String = "–",
     val rateText: String = "–",
     val levelText: String = "–",
-    val clockText: String? = null,
     val progress: ProgressVM? = null,
-    val advice: AdviceVM? = null,
     val checksum: Boolean = false,
     val refused: String? = null,
 )
@@ -128,7 +123,6 @@ object Ev {
     val pickMedia = e("pick_media")
     val sendText = e("send_text")
     fun speed(v: String) = buildJsonObject { put("type", "set_speed"); put("value", v) }
-    fun style(v: String) = buildJsonObject { put("type", "set_style"); put("value", v) }
     fun volume(v: Float) = buildJsonObject { put("type", "set_volume"); put("value", v) }
     val togglePlay = e("toggle_play")
     val closeSend = e("close_send")

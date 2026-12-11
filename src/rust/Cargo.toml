@@ -4,9 +4,10 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.73"
 license = "MIT"
-description = "SonoCode v1: file transfer from a loudspeaker to a microphone (coded OFDM + fountain coding). Zero dependencies."
+description = "SonoCode v1: messages and files from a loudspeaker to a microphone, as standard ggwave messages with fountain coding."
 readme = "README.md"
-keywords = ["audio", "ofdm", "fountain-code", "air-gap", "modem"]
+build = "build.rs"
+keywords = ["audio", "ggwave", "fountain-code", "air-gap", "data-over-sound"]
 categories = ["encoding", "multimedia::audio"]
 
 [lib]
@@ -14,6 +15,9 @@ name = "sono"
 crate-type = ["rlib", "cdylib", "staticlib"]
 
 [dependencies]
+
+[build-dependencies]
+cc = "1"
 
 [profile.release]
 opt-level = 3

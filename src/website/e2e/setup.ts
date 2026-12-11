@@ -1,5 +1,6 @@
-// The fake microphone's sound: a text message at Normal speed through a small room, with noise
-// and a clock offset, after a second of room noise (Chrome loops the file).
+// The fake microphone's sound: a text message (one plain ggwave message, repeated) at Normal speed
+// through a small room, with noise and a clock offset, after a second of silence (Chrome loops
+// the file).
 import { mkdirSync } from 'node:fs';
 import { micWav, repo, MESSAGE } from '../playwright.config';
 
@@ -10,12 +11,12 @@ export default async function setup() {
 	const { channel } = await test('channel.js');
 	const { writeWav } = await test('wav.js');
 	const bytes = new TextEncoder().encode(MESSAGE);
-	const tx = new Sender(await preparePayload(bytes, 'message.txt'), {
+	const tx = new Sender(await preparePayload(bytes, 'message.txt', { message: true }), {
 		...SPEEDS.normal,
 		tid: 4242
 	});
 	const parts: Float32Array[] = [];
-	for (let i = 0; i < 6; i++) parts.push(tx.nextChunk());
+	for (let i = 0; i < 3; i++) parts.push(tx.nextChunk());
 	const audio = new Float32Array(48000 + parts.reduce((a, p) => a + p.length, 0));
 	let at = 48000;
 	for (const p of parts) {

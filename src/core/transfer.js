@@ -1,4 +1,11 @@
-// Sender: file bytes -> packets -> sound frames. Receiver: packets -> file.
+// Sender: file bytes -> packets -> ggwave messages (sound). Receiver: messages -> file.
+//
+// Every message on the air is a standard ggwave message (ggwave.js). Two kinds:
+//   - a short text (at most 140 bytes of UTF-8): the text itself, as any ggwave app sends it;
+//   - a SonoCode packet: the byte 0xF5 (never the first byte of UTF-8 text), then the packet
+//     (packet.js: 5 bytes of header, T = 128 bytes, CRC-16), 136 bytes in all.
+// A file (or a longer text) goes as fountain-coded packets: every packet is new, so a missed
+// message costs nothing and a receiver can start at any time.
 
 import {
   writePacketHeader,
@@ -17,13 +24,14 @@ import {
 import { FountainEncoder, FountainDecoder } from './fountain.js';
 import { inflate } from './inflate.js';
 import { crc32, mix32 } from './util.js';
-import { modulateFrame, FRAME_LEN, RAMP, MODS } from './phy.js';
-import { frameLayout, encodeFrame, PACKET_T, RATES } from './codec.js';
-import { Listener } from './listen.js';
-import { PREAMBLE_GAINS, dataGains } from './music.js';
-import { GAINS } from './phy.js';
+import { loadGGWave, ggwaveNow, encode, Decoder, PROTOCOLS, MAX_PAYLOAD } from './ggwave.js';
 
-export { FLAG_DEFLATE, MAX_BLOCK_SYMBOLS, MODS, RATES, FRAME_LEN };
+export { FLAG_DEFLATE, MAX_BLOCK_SYMBOLS, PROTOCOLS, loadGGWave };
+
+export const FS = 48000; // the sender's samples and the receiver's input
+export const PACKET_T = 128; // packet payload bytes
+export const MARK = 0xf5; // first byte of a SonoCode packet message
+export const GAP = 4800; // samples of silence after each message (0.1 s)
 
 // Seed of the fountain code for source block `sbn` of transfer `tid`.
 export function fountainSeed(tid, sbn = 0) {
@@ -56,8 +64,26 @@ async function streamThrough(bytes, stream) {
   return new Uint8Array(out);
 }
 
-// Compress if the platform supports it and it actually helps.
-export async function preparePayload(fileBytes, name) {
+const UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+/** Whether `bytes` can go as a plain ggwave text message. */
+export function isPlainMessage(bytes) {
+  if (!bytes.length || bytes.length > MAX_PAYLOAD || bytes[0] === MARK) return false;
+  try {
+    UTF8.decode(bytes);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Prepare a file for sending. With `{ message: true }` a short text goes as one plain ggwave
+ * message; anything else is compressed if the platform supports it and it actually helps.
+ * Loads ggwave.
+ */
+export async function preparePayload(fileBytes, name, { message = false } = {}) {
+  await loadGGWave();
+  if (message && isPlainMessage(fileBytes)) return { message: fileBytes, meta: { name, fileSize: fileBytes.length } };
   const crc = crc32(fileBytes);
   let payload = fileBytes;
   let flags = 0;
@@ -75,111 +101,115 @@ export async function preparePayload(fileBytes, name) {
   return { payload, meta: { name, fileSize: fileBytes.length, crc, flags, payloadLength: payload.length } };
 }
 
-// Speed presets: modulation and code rate (net payload rates at 48 kHz).
+// Speed presets: the ggwave protocol, and the net file bytes per second it gives (packets of
+// 128 bytes in 136-byte messages; payloadRate() measures it, test/test-transfer.js checks it).
 export const SPEEDS = {
-  robust: { mod: 1, rate: 0 }, // DBPSK 1/2, 251 B/s
-  normal: { mod: 2, rate: 1 }, // DQPSK 2/3, 670 B/s
-  fast: { mod: 3, rate: 1 }, // D8PSK 2/3, 1089 B/s
-  fastest: { mod: 4, rate: 2 }, // D16PSK 3/4, 1676 B/s
-  max: { mod: 4, rate: 3 }, // D16PSK 5/6, 1843 B/s
+  robust: { protocol: PROTOCOLS.normal, rate: 9.65 },
+  normal: { protocol: PROTOCOLS.fast, rate: 14.06 },
+  fast: { protocol: PROTOCOLS.fastest, rate: 25.9 },
 };
 
-/** Net payload rate (bytes per second) of a modulation and code rate. */
-export function payloadRate(mod, rate) {
-  const L = frameLayout(mod, rate);
-  return (L.m * L.T) / (FRAME_LEN / 48000);
+const durations = new Map();
+/** Samples of one message of `length` bytes (with the gap after it) at a protocol. */
+export function messageSamples(gg, protocol, length = 1 + PKT_OVERHEAD + PACKET_T) {
+  const key = protocol * 256 + length;
+  let n = durations.get(key);
+  if (n == null) {
+    n = encode(gg, new Uint8Array(length), protocol).length + GAP;
+    durations.set(key, n);
+  }
+  return n;
+}
+
+/** Net file bytes per second of a protocol (packets of T bytes). Needs loadGGWave() first. */
+export async function payloadRate(protocol) {
+  const gg = await loadGGWave();
+  return PACKET_T / (messageSamples(gg, protocol) / FS);
 }
 
 export class Sender {
   /**
-   * @param {{ payload: Uint8Array, meta: object }} prepared  from preparePayload()
-   * @param {{ mod?: number, rate?: number, tid?: number, level?: number, style?: 'signal' | 'genie' | 'chimes' | 'plain' }} [options]
-   *   style: the sound (music.js); the receiver does not depend on it
+   * @param {{ payload?: Uint8Array, message?: Uint8Array, meta: object }} prepared  from preparePayload()
+   * @param {{ protocol?: number, tid?: number }} [options]
    */
-  constructor(prepared, { mod = 2, rate = 1, tid, level = 0.25, style = 'signal' } = {}) {
-    this.style = style;
-    this.payload = prepared.payload;
+  constructor(prepared, { protocol = PROTOCOLS.fastest, tid } = {}) {
     this.meta = prepared.meta;
+    this.message = prepared.message || null;
     this.tid = tid ?? (Math.random() * 65536) | 0;
     this.T = PACKET_T;
-    this.level = level;
-    this.plan = blockPlan(this.payload.length, this.T);
-    const padded = new Uint8Array(this.plan.Kt * this.T);
-    padded.set(this.payload);
-    this.encs = this.plan.sizes.map((k, b) => {
-      const start = this.plan.starts[b] * this.T;
-      return new FountainEncoder(padded.subarray(start, start + k * this.T), this.T, fountainSeed(this.tid, b));
-    });
-    this.metaBody = encodeMeta(this.meta, this.T);
-    this.counter = 0; // data packets sent; packet i goes to block i mod Z with ESI floor(i / Z)
-    this.frames = 0;
-    this.setSpeed({ mod, rate });
+    this.gg = ggwaveNow();
+    this.sent = 0; // messages sent
+    if (!this.message) {
+      this.payload = prepared.payload;
+      this.plan = blockPlan(this.payload.length, this.T);
+      const padded = new Uint8Array(this.plan.Kt * this.T);
+      padded.set(this.payload);
+      this.encs = this.plan.sizes.map((k, b) => {
+        const start = this.plan.starts[b] * this.T;
+        return new FountainEncoder(padded.subarray(start, start + k * this.T), this.T, fountainSeed(this.tid, b));
+      });
+      this.metaBody = encodeMeta(this.meta, this.T);
+      this.counter = 0; // data packets sent; packet i goes to block i mod Z with ESI floor(i / Z)
+    }
+    this.setSpeed({ protocol });
   }
 
+  /** Source symbols of the file (0 for a plain message). */
   get K() {
-    return this.plan.Kt;
+    return this.message ? 0 : this.plan.Kt;
   }
 
-  /** Change modulation and code rate; receivers keep their progress (T does not change). */
-  setSpeed({ mod, rate }) {
-    if (!MODS[mod] || !RATES[rate]) throw new Error('unknown speed');
-    this.mod = mod;
-    this.rate = rate;
-    this.perFrame = frameLayout(mod, rate).m;
+  /** Change the ggwave protocol; receivers keep their progress. */
+  setSpeed({ protocol }) {
+    if (![0, 1, 2].includes(protocol)) throw new Error('unknown speed');
+    this.protocol = protocol;
   }
 
   bytesPerSecond() {
-    return payloadRate(this.mod, this.rate);
+    return PACKET_T / (messageSamples(this.gg, this.protocol) / FS);
   }
 
   /** Seconds of sound for one pass of the file at the current speed (no loss). */
   estimate() {
-    return (Math.ceil((this.K + 2) / this.perFrame) * FRAME_LEN) / 48000;
+    if (this.message) return messageSamples(this.gg, this.protocol, this.message.length) / FS;
+    const n = this.K + Math.ceil(this.K / 8) + 2; // data packets, the descriptors among them, and spare
+    return (n * messageSamples(this.gg, this.protocol)) / FS;
   }
 
-  // The packets of the next frame. The descriptor goes in every other frame (every frame for a
-  // transfer of a few frames), in a slot that moves.
-  nextPackets() {
-    const m = this.perFrame;
+  /**
+   * The payload of the next message. A plain message repeats. Otherwise: the descriptor first,
+   * then after every 8 data packets (after every 2 for a file of a few packets), and fountain
+   * packets in between.
+   */
+  nextPayload() {
+    this.sent++;
+    if (this.message) return this.message;
     const k = this.T + PKT_OVERHEAD;
-    const metaAt = this.K <= 2 * m || this.frames % 2 === 0 ? mix32(this.frames) % m : -1;
-    const Z = this.plan.Z;
-    const msgs = [];
-    for (let i = 0; i < m; i++) {
-      const msg = new Uint8Array(k);
-      if (i === metaAt) {
-        writePacketHeader(msg, this.tid, 0, 0, true);
-        msg.set(this.metaBody, PKT_HDR);
-      } else {
-        const b = this.counter % Z;
-        const esi = Math.floor(this.counter / Z) & 0xffff; // wraps after 65536 symbols per block
-        writePacketHeader(msg, this.tid, b, esi, false);
-        this.encs[b].encode(esi, msg.subarray(PKT_HDR, PKT_HDR + this.T));
-        this.counter++;
-      }
-      msgs.push(sealPacket(msg));
+    const msg = new Uint8Array(1 + k);
+    msg[0] = MARK;
+    const pkt = msg.subarray(1);
+    const every = this.K <= 4 ? 3 : 9;
+    if ((this.sent - 1) % every === 0) {
+      writePacketHeader(pkt, this.tid, 0, 0, true);
+      pkt.set(this.metaBody, PKT_HDR);
+    } else {
+      const Z = this.plan.Z;
+      const b = this.counter % Z;
+      const esi = Math.floor(this.counter / Z) & 0xffff; // wraps after 65536 symbols per block
+      writePacketHeader(pkt, this.tid, b, esi, false);
+      this.encs[b].encode(esi, pkt.subarray(PKT_HDR, PKT_HDR + this.T));
+      this.counter++;
     }
-    this.frames++;
-    return msgs;
+    sealPacket(pkt);
+    return msg;
   }
 
-  /** Samples of the next frame (48 kHz): FRAME_LEN + RAMP; the last RAMP overlap the next frame. */
-  nextFrame() {
-    const frame = this.frames;
-    const bits = encodeFrame(this.mod, this.rate, this.nextPackets());
-    const shape =
-      this.style === 'plain'
-        ? { pre: PREAMBLE_GAINS, data: () => GAINS }
-        : { pre: PREAMBLE_GAINS, data: (s) => dataGains(frame, s, this.mod, this.style) };
-    return modulateFrame({ mod: this.mod, rate: this.rate }, bits, this.level, shape);
-  }
-
-  /** Exactly FRAME_LEN samples of continuous sound: frames joined, their edges overlapped. */
+  /** The next message as sound (48 kHz), with its gap of silence. */
   nextChunk() {
-    const f = this.nextFrame();
-    if (this._tail) for (let i = 0; i < RAMP; i++) f[i] += this._tail[i];
-    this._tail = f.slice(FRAME_LEN);
-    return f.subarray(0, FRAME_LEN);
+    const w = encode(this.gg, this.nextPayload(), this.protocol, FS);
+    const out = new Float32Array(w.length + GAP);
+    out.set(w);
+    return out;
   }
 }
 
@@ -357,22 +387,43 @@ export class Receiver {
  */
 export class AudioReceiver {
   constructor(limits) {
-    this.listener = new Listener();
     this.receiver = new Receiver(limits);
+    this.decoder = null;
     this.done = [];
+    this.stats = { messages: 0, packets: 0, goodPackets: 0, plain: 0, level: 0 };
   }
 
+  /** Feed microphone samples (48 kHz mono). Returns the payloads of the messages heard. */
   async push(samples) {
-    const frames = this.listener.push(samples);
-    for (const f of frames) for (const p of f.packets) if (p.ok) await this.receiver.push(p.bytes);
-    if (frames.length) {
+    if (!this.decoder) this.decoder = new Decoder(await loadGGWave(), FS);
+    let lvl = 0;
+    for (let i = 0; i < samples.length; i++) lvl += samples[i] * samples[i];
+    if (samples.length) this.stats.level = Math.sqrt(lvl / samples.length);
+    const heard = this.decoder.push(samples);
+    let packets = false;
+    for (const p of heard) {
+      this.stats.messages++;
+      if (p[0] === MARK && p.length > 1 + PKT_OVERHEAD) {
+        this.stats.packets++;
+        const pkt = p.subarray(1);
+        if (packetIntact(pkt)) {
+          this.stats.goodPackets++;
+          await this.receiver.push(pkt.slice());
+          packets = true;
+        }
+      } else if (isPlainMessage(p)) {
+        this.stats.plain++;
+        this.done.push({ name: 'message.txt', bytes: p, message: true });
+      }
+    }
+    if (packets) {
       const r = await this.receiver.tryFinish();
       if (r) this.done.push(r);
     }
-    return frames;
+    return heard;
   }
 
-  /** The next finished file ({ name, bytes }) or checksum error ({ error, name }), or null. */
+  /** The next finished file ({ name, bytes, message? }) or checksum error ({ error, name }), or null. */
   result() {
     return this.done.shift() || null;
   }
@@ -381,7 +432,8 @@ export class AudioReceiver {
     return this.receiver.progress();
   }
 
-  get stats() {
-    return this.listener.stats;
+  free() {
+    if (this.decoder) this.decoder.free();
+    this.decoder = null;
   }
 }

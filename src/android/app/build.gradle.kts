@@ -101,7 +101,9 @@ val cargoBuild = tasks.register<Exec>("cargoBuild") {
     inputs.dir(srcRoot.resolve("app/core/src"))
     inputs.dir(srcRoot.resolve("app/ffi/src"))
     inputs.dir(srcRoot.resolve("rust/src"))
-    inputs.files(srcRoot.resolve("app/Cargo.toml"), srcRoot.resolve("app/Cargo.lock"), srcRoot.resolve("rust/Cargo.toml"))
+    inputs.files(srcRoot.resolve("app/Cargo.toml"), srcRoot.resolve("app/Cargo.lock"), srcRoot.resolve("rust/Cargo.toml"), srcRoot.resolve("rust/build.rs"))
+    // ggwave (C++), compiled into the protocol crate by src/rust/build.rs
+    inputs.dir(srcRoot.parentFile.resolve("third_party/ggwave"))
     inputs.file(rootDir.resolve("scripts/build-core.sh"))
     inputs.property("sourceCommit", sourceCommit)
     inputs.property("sourceDirty", sourceDirty)

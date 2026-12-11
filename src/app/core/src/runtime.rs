@@ -177,18 +177,17 @@ impl Runtime {
 
     fn run(&self, e: EngineCmd) {
         match e {
-            EngineCmd::StartSender { speed, style } => {
+            EngineCmd::StartSender { speed } => {
                 let Some((name, bytes)) = lock(&self.0.state).source.clone() else { return };
                 let weak = self.weak();
                 std::thread::spawn(move || {
                     let Some(inner) = weak.upgrade() else { return };
                     let rt = Runtime(inner);
-                    let (payload, estimate) = rt.0.send.start(&name, &bytes, speed, style);
-                    rt.dispatch(Event::SenderReady { payload, estimate });
+                    let (payload, estimate, plain) = rt.0.send.start(&name, &bytes, speed);
+                    rt.dispatch(Event::SenderReady { payload, estimate, plain });
                 });
             }
             EngineCmd::SetSpeed(s) => self.0.send.set_speed(s),
-            EngineCmd::SetStyle(s) => self.0.send.set_style(s),
             EngineCmd::SetVolume(v) => self.0.send.set_volume(v),
             EngineCmd::Play => self.0.send.set_playing(true),
             EngineCmd::Pause => self.0.send.set_playing(false),
@@ -253,7 +252,7 @@ impl Runtime {
             }
             return vec![0.0; 32];
         }
-        spectrum(&self.0.send.ring, sono::phy::FS as f64)
+        spectrum(&self.0.send.ring, sono::transfer::FS as f64)
     }
 
     pub fn received_name(&self) -> Option<String> {

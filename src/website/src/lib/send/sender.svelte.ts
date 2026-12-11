@@ -1,41 +1,34 @@
-// The sender: a file or a text becomes a stream of SonoCode frames, played without a gap until
-// it is stopped. Every frame carries new fountain-coded packets, so a receiver can start
-// listening at any moment and loses nothing by missing a frame.
-import {
-	Sender,
-	preparePayload,
-	payloadRate,
-	SPEEDS,
-	SAMPLE_RATE,
-	FRAME_LEN,
-	RateConverter,
-	type Speed
-} from '#lib/protocol';
+// The sender: a file or a text becomes a stream of ggwave messages, played until it is stopped.
+// A short text is one plain message, repeated; anything else goes as fountain-coded packets, so
+// a receiver can start listening at any moment and loses nothing by missing a message. The
+// messages are made in a worker (sound.ts) and played here.
+import { SPEEDS, SAMPLE_RATE, RateConverter, type Speed } from '#lib/protocol';
+import { SendSound } from './sound';
 
 export const TEXT_NAME = 'message.txt';
 const AHEAD = 2.2; // seconds of sound scheduled ahead
 const FADE = 0.08; // seconds of fade at start, stop and pause
 
-export type Style = 'signal' | 'genie' | 'chimes' | 'plain';
 export interface Prefs {
 	speed: Speed;
 	volume: number; // 0..1
 	source: 'file' | 'text';
-	style: Style; // signal (the beeps of data, default), genie (warm), chimes (bright), plain (soft noise, a little more range)
 }
 
 const PREFS_KEY = 'sono.send.v1';
 function loadPrefs(): Prefs {
-	const d: Prefs = { speed: 'fast', volume: 0.9, source: 'file', style: 'signal' };
+	const d: Prefs = { speed: 'fast', volume: 0.9, source: 'file' };
 	try {
-		return { ...d, ...JSON.parse(localStorage.getItem(PREFS_KEY) || '{}') };
+		const p = { ...d, ...JSON.parse(localStorage.getItem(PREFS_KEY) || '{}') };
+		if (!(p.speed in SPEEDS)) p.speed = d.speed; // a speed of an earlier version
+		return p;
 	} catch {
 		return d;
 	}
 }
 
 export class SendController {
-	prefs = $state<Prefs>({ speed: 'fast', volume: 0.9, source: 'file', style: 'signal' });
+	prefs = $state<Prefs>({ speed: 'fast', volume: 0.9, source: 'file' });
 	sending = $state(false); // a transfer is loaded (playing or paused)
 	playing = $state(false);
 	preparing = $state(false);
@@ -45,12 +38,15 @@ export class SendController {
 	payload = $state(0); // bytes on the air (after compression)
 	packets = $state(0); // packets needed (K)
 	seconds = $state(0); // sound played
+	estimate = $state(0); // seconds of sound for the file to arrive, with no message lost
 	error = $state('');
 
 	analyser: AnalyserNode | null = null;
 	private ctx: AudioContext | null = null;
 	private gain: GainNode | null = null;
-	private sender: InstanceType<typeof Sender> | null = null;
+	private sound: SendSound | null = null;
+	private queue: Float32Array[] = []; // messages made, not yet scheduled
+	private fetching = false;
 	private conv: InstanceType<typeof RateConverter> | null = null;
 	private nextTime = 0;
 	private timer = 0;
@@ -61,6 +57,8 @@ export class SendController {
 
 	constructor() {
 		this.prefs = loadPrefs();
+		this.sound = new SendSound();
+		this.sound.onEstimate = (s) => (this.estimate = s);
 	}
 
 	private save() {
@@ -71,15 +69,9 @@ export class SendController {
 		}
 	}
 
-	/** Payload rate of the chosen speed, bytes per second. */
+	/** File bytes per second at the chosen speed. */
 	get bytesPerSecond() {
-		const s = SPEEDS[this.prefs.speed];
-		return payloadRate(s.mod, s.rate);
-	}
-
-	/** Seconds of sound for the file to arrive, with no frame lost. */
-	get estimate() {
-		return this.sender ? this.sender.estimate() : 0;
+		return SPEEDS[this.prefs.speed].rate;
 	}
 
 	setSource(v: 'file' | 'text') {
@@ -90,14 +82,8 @@ export class SendController {
 	setSpeed(v: Speed) {
 		this.prefs.speed = v;
 		this.save();
-		// the packets keep their size in every mode: receivers keep their progress
-		this.sender?.setSpeed(SPEEDS[v]);
-	}
-
-	setStyle(v: Style) {
-		this.prefs.style = v;
-		this.save();
-		if (this.sender) this.sender.style = v; // from the next frame on
+		// from the next message on; receivers keep their progress
+		if (this.sending) this.sound?.setSpeed(v);
 	}
 
 	setVolume(v: number) {
@@ -114,13 +100,14 @@ export class SendController {
 		// the audio context first, inside the tap: phones allow sound only from a user gesture
 		this.ensureContext();
 		try {
-			const prepared = await preparePayload(bytes, name);
-			this.sender = new Sender(prepared, { ...SPEEDS[this.prefs.speed], style: this.prefs.style });
+			const started = await this.sound!.start(name, bytes, text !== undefined, this.prefs.speed);
+			this.queue = [await this.sound!.next()];
 			this.label = text !== undefined ? text.slice(0, 80) : name;
 			this.isText = text !== undefined;
 			this.size = bytes.length;
-			this.payload = prepared.payload.length;
-			this.packets = this.sender.K;
+			this.payload = started.payload;
+			this.packets = started.K;
+			this.estimate = started.estimate;
 			this.seconds = 0;
 			this.playedBefore = 0;
 			this.sending = true;
@@ -159,7 +146,7 @@ export class SendController {
 	}
 
 	async play() {
-		if (!this.sender) return;
+		if (!this.sending && !this.queue.length) return;
 		this.ensureContext();
 		const ctx = this.ctx!;
 		await ctx.resume();
@@ -175,12 +162,26 @@ export class SendController {
 		this.lockScreen();
 	}
 
+	// keep one message made ahead
+	private fetch() {
+		if (this.fetching || this.queue.length || !this.sound) return;
+		this.fetching = true;
+		this.sound
+			.next()
+			.then((m) => {
+				if (this.sending) this.queue.push(m);
+				this.schedule();
+			})
+			.catch((e) => (this.error = String(e?.message || e)))
+			.finally(() => (this.fetching = false));
+	}
+
 	private schedule() {
 		const ctx = this.ctx;
-		if (!ctx || !this.sender || !this.playing) return;
+		if (!ctx || !this.sending || !this.playing) return;
 		this.seconds = this.playedBefore + Math.max(0, ctx.currentTime - this.playedFrom);
-		while (this.nextTime < ctx.currentTime + AHEAD) {
-			let chunk: Float32Array = this.sender.nextChunk();
+		while (this.nextTime < ctx.currentTime + AHEAD && this.queue.length) {
+			let chunk: Float32Array = this.queue.shift()!;
 			if (this.conv) chunk = this.conv.push(chunk);
 			const buf = ctx.createBuffer(1, chunk.length, ctx.sampleRate);
 			buf.getChannelData(0).set(chunk);
@@ -196,9 +197,10 @@ export class SendController {
 			this.sources.push(src);
 			this.nextTime += chunk.length / ctx.sampleRate;
 		}
+		this.fetch();
 	}
 
-	/** Pause: fade out and drop what is scheduled; play() starts a fresh frame. */
+	/** Pause: fade out and drop what is scheduled; play() starts a fresh message. */
 	pause() {
 		if (!this.ctx || !this.playing) return;
 		const ctx = this.ctx;
@@ -221,7 +223,8 @@ export class SendController {
 
 	stop() {
 		this.pause();
-		this.sender = null;
+		this.sound?.stop();
+		this.queue = [];
 		this.sending = false;
 		this.seconds = 0;
 	}
@@ -241,9 +244,9 @@ export class SendController {
 
 	destroy() {
 		this.stop();
+		this.sound?.destroy();
+		this.sound = null;
 		this.ctx?.close().catch(() => {});
 		this.ctx = null;
 	}
 }
-
-export const FRAME_SECONDS = FRAME_LEN / SAMPLE_RATE;

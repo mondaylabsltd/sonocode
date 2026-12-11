@@ -23,7 +23,7 @@ import java.io.File
  *       --es sono.script "'nav:send;tab:text;text:Hello;sendtext'"
  *
  * Commands: nav:<screen>, lang, tab:<file|text>, text:<message>, sendtext, demo:<bytes>[:<name>],
- * json, image, play, close, speed:<id>, style:<id>, volume:<0..1>, listen, stop, again,
+ * json, image, play, close, speed:<robust|normal|fast>, volume:<0..1>, listen, stop, again,
  * capture:<seconds> (the sender's sound pulled from the core, not played), loopback (listen to
  * the captured sound instead of the microphone: a whole transfer without any sound),
  * event:<json>, wait:<seconds>, dump (the view model to files/view.json), watch:<seconds> (the
@@ -73,7 +73,6 @@ object DebugScript {
                     "play" -> model.dispatch(Ev.togglePlay)
                     "close" -> model.dispatch(Ev.closeSend)
                     "speed" -> model.dispatch(Ev.speed(arg))
-                    "style" -> model.dispatch(Ev.style(arg))
                     "volume" -> arg.toFloatOrNull()?.let { model.dispatch(Ev.volume(it)) }
                     "listen" -> model.dispatch(Ev.startListening)
                     "capture" -> {
@@ -97,8 +96,8 @@ object DebugScript {
                         repeat(arg.toIntOrNull() ?: 30) {
                             val r = model.view?.recv
                             val clock = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date())
-                            val line = "$clock ${r?.phase} ${r?.statusText} | signal ${r?.qualityText} sender ${r?.senderText} rate ${r?.rateText} " +
-                                "level ${r?.levelText} clock ${r?.clockText} | ${r?.progress?.text} ${r?.progress?.etaText} | ${r?.advice?.text}"
+                            val line = "$clock ${r?.phase} ${r?.statusText} | messages ${r?.messagesText} rate ${r?.rateText} " +
+                                "level ${r?.levelText} | ${r?.progress?.text} ${r?.progress?.etaText}"
                             Log.i("sono-watch", line)
                             out.appendText(line + "\n")
                             delay(1000)

@@ -1,4 +1,3 @@
-import { rsEncode, rsDecode } from '../src/core/rs.js';
 import { FountainEncoder, FountainDecoder, fountainParams } from '../src/core/fountain.js';
 import { crc32, Rng } from '../src/core/util.js';
 
@@ -8,50 +7,6 @@ function check(cond, msg) {
     failures++;
     console.log('FAIL', msg);
   }
-}
-
-// ---------- Reed–Solomon
-{
-  const rng = new Rng(1234);
-  let ok = 0;
-  let trials = 0;
-  for (const [n, nsym] of [[255, 48], [200, 40], [64, 16], [255, 32]]) {
-    for (let t = 0; t < 300; t++) {
-      const k = n - nsym;
-      const msg = new Uint8Array(k);
-      for (let i = 0; i < k; i++) msg[i] = rng.next() & 255;
-      const cw = rsEncode(msg, nsym, new Uint8Array(n));
-      const ne = rng.next() % (nsym + 1);
-      const maxErr = Math.floor((nsym - ne) / 2);
-      const nerr = maxErr ? rng.next() % (maxErr + 1) : 0;
-      const posSet = new Set();
-      while (posSet.size < ne + nerr) posSet.add(rng.next() % n);
-      const posArr = [...posSet];
-      const eras = posArr.slice(0, ne);
-      const rx = cw.slice();
-      for (const p of posArr) rx[p] ^= 1 + (rng.next() % 255);
-      // erased positions may happen to be corrupted or not; both fine
-      const r = rsDecode(rx, nsym, eras);
-      trials++;
-      if (r >= 0 && rx.every((v, i) => v === cw[i])) ok++;
-      else console.log('rs fail', { n, nsym, ne, nerr, r });
-    }
-  }
-  check(ok === trials, `RS within capacity ${ok}/${trials}`);
-
-  // beyond capacity must not silently miscorrect (mostly)
-  let mis = 0;
-  for (let t = 0; t < 300; t++) {
-    const n = 255, nsym = 32;
-    const msg = new Uint8Array(n - nsym).map(() => rng.next() & 255);
-    const cw = rsEncode(msg, nsym, new Uint8Array(n));
-    const rx = cw.slice();
-    for (let e = 0; e < 40; e++) rx[rng.next() % n] ^= 1 + (rng.next() % 255);
-    const r = rsDecode(rx, nsym, null);
-    if (r >= 0 && !rx.every((v, i) => v === cw[i])) mis++;
-  }
-  check(mis === 0, `RS miscorrections beyond capacity: ${mis}`);
-  console.log(`RS ok ${ok}/${trials}`);
 }
 
 // ---------- Fountain

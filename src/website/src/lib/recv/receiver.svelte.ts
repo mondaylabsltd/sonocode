@@ -1,17 +1,14 @@
 // The receiver: the microphone, an AudioWorklet that hands its samples to a worker, and what
-// the page shows (signal, progress, advice, the received file).
-import { SAMPLE_RATE, payloadRate, SPEEDS, type Speed } from '#lib/protocol';
+// the page shows (messages heard, progress, the received file or message).
+import { SAMPLE_RATE } from '#lib/protocol';
 
 export interface RecvStatus {
 	seconds: number;
 	level: number;
-	metric: number;
-	snr: number | null;
-	drift: number | null;
-	frames: number;
+	messages: number; // ggwave messages heard
 	packets: number;
 	goodPackets: number;
-	sender: { mod: number; rate: number; name: string; snr: number; age: number } | null;
+	sinceHeard: number | null; // seconds since the last message
 	recent: number;
 	progress: {
 		state: string;
@@ -34,15 +31,6 @@ export interface Received {
 
 export type RecvState = 'idle' | 'starting' | 'listening' | 'done' | 'denied' | 'error';
 
-// Measured SNR (header symbol, dB) each speed needs with the musical shaping, plus a margin of
-// about 2.5 dB (test/thresholds.js: 3.2, 7.9, 9.6, 14.5, 15.8).
-const NEEDS: Record<Speed, number> = {
-	robust: 5.5,
-	normal: 10.5,
-	fast: 12.5,
-	fastest: 17,
-	max: 18.5
-};
 export const TEXT_NAME = 'message.txt';
 
 const MIME: Record<string, string> = {
@@ -88,21 +76,6 @@ export class RecvController {
 	private worker: Worker | null = null;
 	private wake: WakeLockSentinel | null = null;
 	private started = 0;
-
-	/** Advice from the measured signal: the fastest speed it supports, or what to change. */
-	get advice(): { kind: 'none' | 'weak' | 'faster' | 'ok'; speed?: Speed } {
-		const s = this.status;
-		if (!s || !s.sender || s.sender.age > 6) return { kind: 'none' };
-		const snr = s.sender.snr;
-		let best: Speed | null = null;
-		for (const sp of ['robust', 'normal', 'fast', 'fastest', 'max'] as Speed[])
-			if (snr >= NEEDS[sp]) best = sp;
-		if (!best) return { kind: 'weak' };
-		const cur = SPEEDS[best];
-		if (payloadRate(cur.mod, cur.rate) > payloadRate(s.sender.mod, s.sender.rate) * 1.15)
-			return { kind: 'faster', speed: best };
-		return { kind: 'ok', speed: best };
-	}
 
 	async start() {
 		if (this.state === 'starting' || this.state === 'listening') return;

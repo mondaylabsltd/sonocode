@@ -4,7 +4,7 @@
 //   - the room: direct path, a few early reflections, an exponential diffuse tail (RT60)
 //   - background noise: pink, at a given SNR measured in the 1.5–7.5 kHz band
 //   - optional noise bursts (claps, speech) and a random start offset
-import { fft } from '../src/core/fft.js';
+import { fft } from './fft.js';
 import { Rng } from '../src/core/util.js';
 
 const FS = 48000;
@@ -118,7 +118,7 @@ export function deviceResponse({ low = 600, high = 9000, ripple = 3, seed = 2 } 
 }
 
 // in-band power (1.5–7.5 kHz) via FFT of the whole signal, roughly
-function bandPower(x) {
+function bandPower(x, lo = 1500, hi = 7500) {
   let n = 1;
   while (n < Math.min(x.length, 1 << 18)) n <<= 1;
   const re = new Float64Array(n);
@@ -126,8 +126,8 @@ function bandPower(x) {
   for (let i = 0; i < n && i < x.length; i++) re[i] = x[i];
   fft(re, im);
   let p = 0;
-  const k0 = Math.floor((1500 * n) / FS);
-  const k1 = Math.ceil((7500 * n) / FS);
+  const k0 = Math.floor((lo * n) / FS);
+  const k1 = Math.ceil((hi * n) / FS);
   for (let k = k0; k <= k1; k++) p += re[k] * re[k] + im[k] * im[k];
   return p;
 }
@@ -167,6 +167,16 @@ export function channel(x, o = {}) {
   out.set(y, lead);
   const g = o.gain ?? 1;
   for (let i = 0; i < out.length; i++) out[i] *= g;
+  if (o.snrAbs != null) {
+    // absolute: total signal power against pink noise measured over 200 Hz - 8 kHz
+    let ps = 0;
+    for (let i = 0; i < y.length; i++) ps += y[i] * y[i];
+    ps /= y.length;
+    const nz = pinkNoise(out.length, seed + 3);
+    const pn = (2 * bandPower(nz, 200, 8000)) / Math.min(nz.length, 1 << 18) / Math.min(nz.length, 1 << 18);
+    const k = Math.sqrt((ps * g * g) / pn / 10 ** (o.snrAbs / 10));
+    for (let i = 0; i < out.length; i++) out[i] += nz[i] * k;
+  }
   if (o.snr != null) {
     const ps = bandPower(y) / Math.min(y.length, 1 << 18);
     const nz = pinkNoise(out.length, seed + 3);

@@ -180,10 +180,10 @@ private fun Preparing(model: AppModel) {
 @Composable
 private fun Playing(model: AppModel, s: SendVM) {
     Stage(model.core, s.label, model.t(if (s.playing) "playing" else "paused"), live = s.playing, gradient = true)
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Stat(model.t("onAir"), s.payloadText, Modifier.weight(1f))
-        Stat(model.t("onePass"), s.estimateText, Modifier.weight(1f))
-        Stat(model.t("played"), s.playedText, Modifier.weight(1f))
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Stat(model.t("onAir"), s.payloadText, Modifier.weight(1f).fillMaxHeight())
+        Stat(model.t("onePass"), s.estimateText, Modifier.weight(1f).fillMaxHeight())
+        Stat(model.t("played"), s.playedText, Modifier.weight(1f).fillMaxHeight())
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         SonoButton(model.t(if (s.playing) "pause" else "play"), kind = BtnKind.Primary) { model.dispatch(Ev.togglePlay) }
@@ -191,11 +191,11 @@ private fun Playing(model: AppModel, s: SendVM) {
     }
 }
 
-/** Speed, sound and volume (always shown: they apply to what plays at once), and the tips. */
+/** Speed and volume (always shown: they apply to what plays at once), and the tips. */
 @Composable
 private fun Settings(model: AppModel, s: SendVM, blur: () -> Unit) {
     Field(model.t("speed")) {
-        // the website's 3-column grid on a phone: Robust, Normal, Fast / Fastest, Max
+        // the website's 3-column grid: Robust, Normal, Fast
         for (row in s.speeds.chunked(3)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (sp in row) {
@@ -220,16 +220,7 @@ private fun Settings(model: AppModel, s: SendVM, blur: () -> Unit) {
                 repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
-    }
-    Field(model.t("sound")) {
-        Segmented(
-            listOf("signal" to model.t("styleSignal"), "genie" to model.t("styleGenie"), "chimes" to model.t("styleChimes"), "plain" to model.t("stylePlain")),
-            s.style,
-        ) {
-            blur()
-            model.dispatch(Ev.style(it))
-        }
-        Tip(model.t("styleTip"))
+        Tip(model.t("speedTip"))
     }
     Field("${model.t("volume")} · ${s.volumeText}") {
         SonoSlider(s.volume, 0.05f..1f, 0.05f, model.t("volume"), Modifier.fillMaxWidth()) { model.dispatch(Ev.volume(it)) }

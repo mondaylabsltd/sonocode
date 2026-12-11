@@ -1,5 +1,6 @@
-// The receiver's work, off the main thread: microphone samples -> frames -> packets -> file.
-import { AudioReceiver, RateConverter, SAMPLE_RATE, MODS, RATES } from '#lib/protocol';
+// The receiver's work, off the main thread: microphone samples -> ggwave messages -> packets
+// -> file (or a plain text message).
+import { AudioReceiver, RateConverter, SAMPLE_RATE } from '#lib/protocol';
 
 type In =
 	| { type: 'init'; rate: number; port: MessagePort }
@@ -14,7 +15,7 @@ let port: MessagePort | null = null;
 let stopped = false;
 let last = 0;
 let samples = 0;
-let lastFrame: { mod: number; rate: number; snr: number; at: number } | null = null;
+let lastHeard: number | null = null; // samples, when the last message was heard
 let busy = Promise.resolve();
 const recent: number[] = []; // times of good packets (ms), for the rate shown
 
@@ -24,25 +25,14 @@ function status(force = false) {
 	last = now;
 	const s = rx.stats;
 	while (recent.length && now - recent[0] > 10000) recent.shift();
-	const mods = MODS as Record<number, { name: string }>;
-	const rates = RATES as { name: string }[];
 	self.postMessage({
 		type: 'status',
 		seconds: samples / SAMPLE_RATE,
 		level: s.level,
-		metric: s.metric,
-		snr: s.snr,
-		drift: s.drift,
-		frames: s.frames,
+		messages: s.messages,
 		packets: s.packets,
 		goodPackets: s.goodPackets,
-		sender: lastFrame && {
-			mod: lastFrame.mod,
-			rate: lastFrame.rate,
-			name: `${mods[lastFrame.mod].name} ${rates[lastFrame.rate].name}`,
-			snr: lastFrame.snr,
-			age: (samples - lastFrame.at) / SAMPLE_RATE
-		},
+		sinceHeard: lastHeard == null ? null : (samples - lastHeard) / SAMPLE_RATE,
 		recent: recent.length,
 		progress: rx.progress()
 	});
@@ -60,21 +50,22 @@ async function onAudio(block: Float32Array) {
 	}
 	const x = conv ? conv.push(block) : block;
 	samples += x.length;
-	const frames = await rx.push(x);
-	for (const f of frames) {
-		lastFrame = { mod: f.mod, rate: f.rate, snr: f.snr, at: samples };
-		const t = performance.now();
-		for (const p of f.packets) if (p.ok) recent.push(t);
-	}
+	const before = rx.stats.goodPackets;
+	const heard = await rx.push(x);
+	if (heard.length) lastHeard = samples;
+	for (let i = before; i < rx.stats.goodPackets; i++) recent.push(performance.now());
 	const r = rx.result();
 	if (r) {
 		status(true);
 		if (r.bytes) {
 			const bytes = r.bytes as Uint8Array;
-			self.postMessage({ type: 'file', name: r.name, bytes }, { transfer: [bytes.buffer] });
+			self.postMessage(
+				{ type: 'file', name: r.name, bytes, message: !!r.message },
+				{ transfer: [bytes.buffer] }
+			);
 		} else self.postMessage({ type: 'checksum', name: r.name });
 	}
-	status(frames.length > 0);
+	status(heard.length > 0);
 }
 
 const queue = (b: Float32Array) => {
@@ -91,8 +82,9 @@ self.onmessage = (e: MessageEvent<In>) => {
 		// tests and file input: samples sent directly, already at 48 kHz unless init said otherwise
 		queue(m.samples);
 	} else if (m.type === 'reset') {
+		rx.free();
 		rx = new AudioReceiver();
-		lastFrame = null;
+		lastHeard = null;
 		recent.length = 0;
 		stopped = false;
 	} else if (m.type === 'dump') {
@@ -109,5 +101,6 @@ self.onmessage = (e: MessageEvent<In>) => {
 	} else if (m.type === 'stop') {
 		stopped = true;
 		port?.close();
+		rx.free();
 	}
 };

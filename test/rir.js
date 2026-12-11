@@ -3,7 +3,7 @@
 import { playAndRecord } from './rec.js';
 import { mkdirSync } from 'node:fs';
 import { writeWav } from './wav.js';
-import { fft } from '../src/core/fft.js';
+import { fft } from './fft.js';
 import { writeFileSync } from 'node:fs';
 
 const FS = 48000, T = 3, f1 = 200, f2 = 16000;
