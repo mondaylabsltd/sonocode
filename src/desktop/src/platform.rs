@@ -29,11 +29,11 @@ pub fn locale() -> String {
 fn config_dir() -> Option<PathBuf> {
     let home = std::env::var_os("HOME").map(PathBuf::from);
     #[cfg(target_os = "macos")]
-    return home.map(|h| h.join("Library/Application Support/Lumen"));
+    return home.map(|h| h.join("Library/Application Support/SonoCode"));
     #[cfg(target_os = "windows")]
-    return std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("Lumen"));
+    return std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("SonoCode"));
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    return std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).or(home.map(|h| h.join(".config"))).map(|d| d.join("lumen"));
+    return std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).or(home.map(|h| h.join(".config"))).map(|d| d.join("sonocode"));
 }
 
 pub fn load_prefs() -> Option<String> {
@@ -47,23 +47,6 @@ pub fn save_prefs(json: &str) {
     }
 }
 
-/// The shell's own preferences, beside the core's `prefs.json` (which the core rewrites from
-/// its own fields): whether the receive panel's Details are open.
-const SHELL_PREFS: &str = "desktop.json";
-
-pub fn load_recv_details() -> bool {
-    config_dir()
-        .and_then(|d| std::fs::read_to_string(d.join(SHELL_PREFS)).ok())
-        .is_some_and(|s| s.replace(char::is_whitespace, "").contains("\"recvDetails\":true"))
-}
-
-pub fn save_recv_details(open: bool) {
-    if let Some(dir) = config_dir() {
-        let _ = std::fs::create_dir_all(&dir);
-        let _ = std::fs::write(dir.join(SHELL_PREFS), format!("{{\"recvDetails\":{open}}}\n"));
-    }
-}
-
 pub fn downloads_dir() -> PathBuf {
     // Windows sets USERPROFILE, not HOME
     let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from);
@@ -72,14 +55,14 @@ pub fn downloads_dir() -> PathBuf {
 
 /// A fresh temporary path with the file's own name (for "Open").
 pub fn temp_file(name: &str) -> Option<PathBuf> {
-    let dir = std::env::temp_dir().join("lumen-received");
+    let dir = std::env::temp_dir().join("sonocode-received");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).ok()?;
     let safe: String = name.chars().map(|c| if c == '/' || c == '\\' { '_' } else { c }).collect();
     Some(dir.join(if safe.trim().is_empty() { "file".into() } else { safe }))
 }
 
-/// Keeps the display awake while a code is shown or the webcam scans.
+/// Keeps the computer and its display awake while a transfer plays or the microphone listens.
 #[derive(Default)]
 pub struct KeepAwake(Option<Child>, bool);
 
@@ -111,7 +94,7 @@ impl KeepAwake {
         #[cfg(target_os = "linux")]
         {
             self.0 = Command::new("systemd-inhibit")
-                .args(["--what=idle", "--who=Lumen", "--why=Showing a transfer code", "sleep", "infinity"])
+                .args(["--what=idle", "--who=SonoCode", "--why=Sending or receiving a file with sound", "sleep", "infinity"])
                 .spawn()
                 .ok();
         }
@@ -121,6 +104,17 @@ impl KeepAwake {
 impl Drop for KeepAwake {
     fn drop(&mut self) {
         self.set(false);
+    }
+}
+
+/// The system settings page for the microphone permission (Linux desktops have no common one).
+pub fn microphone_settings_url() -> Option<&'static str> {
+    if cfg!(target_os = "macos") {
+        Some("x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")
+    } else if cfg!(target_os = "windows") {
+        Some("ms-settings:privacy-microphone")
+    } else {
+        None
     }
 }
 

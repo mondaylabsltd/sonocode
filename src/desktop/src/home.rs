@@ -1,141 +1,120 @@
-//! The home screen: brand, headline and the two actions.
+//! The home screen (the website's hero): the headline, Send and Receive, the version.
 
 use crate::app::Root;
 use crate::theme::*;
-use gpui::{div, prelude::*, px, AnyElement, Context, FontWeight, HighlightStyle, Hsla, Rgba, StyledText, Window};
-use lumen_app::app::{Event, Screen};
+use gpui::{div, linear_color_stop, linear_gradient, prelude::*, px, AnyElement, Context, FontWeight, Window};
+use sono_app::app::{Event, Screen};
+use sono_app::i18n::Lang;
 
-/// Text in the hero gradient (cyan → pink → amber), one colour per character.
-pub fn gradient_text(text: &str) -> StyledText {
-    let stops: [(f32, Rgba); 3] = [(0.0, gpui::rgb(CYAN)), (0.55, gpui::rgb(PINK)), (1.0, gpui::rgb(AMBER))];
-    let n = text.chars().count().max(2) as f32 - 1.0;
-    let mut highlights = Vec::new();
-    for (i, (at, ch)) in text.char_indices().enumerate() {
-        let t = i as f32 / n;
-        let (a, b) = if t <= stops[1].0 { (stops[0], stops[1]) } else { (stops[1], stops[2]) };
-        let k = ((t - a.0) / (b.0 - a.0)).clamp(0.0, 1.0);
-        let mix = Rgba { r: a.1.r + (b.1.r - a.1.r) * k, g: a.1.g + (b.1.g - a.1.g) * k, b: a.1.b + (b.1.b - a.1.b) * k, a: 1.0 };
-        let color: Hsla = mix.into();
-        highlights.push((at..at + ch.len_utf8(), HighlightStyle { color: Some(color), ..Default::default() }));
-    }
-    StyledText::new(text.to_string()).with_highlights(highlights)
-}
-
-fn choice(root: &Root, id: &'static str, icon_name: &str, tint: u32, title: &str, screen: Screen) -> AnyElement {
-    let rt = root.rt.clone();
-    div()
-        .id(id)
-        .flex_1()
-        .min_w_0()
-        .h_full()
+/// The sound bars beside the headline (the website's `.wave`), still: a bell of heights.
+fn wave() -> AnyElement {
+    let mut row = div()
+        .w_full()
+        .h(px(220.))
         .flex()
         .items_center()
         .justify_center()
-        .gap(px(12.))
-        .px(px(18.))
-        .rounded(px(16.))
-        .bg(c(0x0e131b))
+        .gap(px(5.))
+        .rounded(px(28.))
         .border_1()
         .border_color(line())
-        .hover(move |s| s.bg(c(0x151c27)).border_color(c(tint).opacity(0.45)))
-        .cursor_pointer()
-        .on_click(move |_, _, _| rt.dispatch(Event::Navigate { screen }))
-        .child(icon_tile(icon_name, tint, 38.))
-        .child(div().text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).child(title.to_string()))
-        .into_any_element()
+        .bg(linear_gradient(160., linear_color_stop(c(0x1a2346), 0.), linear_color_stop(c(0x0e111a), 0.8)));
+    let n = 28;
+    for i in 0..n {
+        let x = i as f32 / (n - 1) as f32;
+        let bell = (-((x - 0.5) * 3.2).powi(2)).exp();
+        let ripple = 0.5 + 0.5 * (x * 19.0).sin() * (x * 7.0).cos();
+        let h = 18.0 + 140.0 * bell * (0.45 + 0.55 * ripple);
+        row = row.child(
+            div()
+                .w(px(6.))
+                .h(px(h))
+                .rounded(px(3.))
+                .opacity(0.9)
+                .bg(linear_gradient(180., linear_color_stop(c(ACCENT2), 0.), linear_color_stop(c(ACCENT), 1.))),
+        );
+    }
+    row.into_any_element()
 }
 
-pub fn render(root: &mut Root, window: &mut Window, _cx: &mut Context<Root>) -> impl IntoElement {
-    let rt = root.rt.clone();
-    let height = f32::from(window.viewport_size().height);
-    let compact = height < 560.0;
-    div().id("home").size_full().overflow_y_scroll().child(
+pub fn render(root: &mut Root, window: &mut Window, _cx: &mut Context<Root>) -> AnyElement {
+    let (r1, r2) = (root.rt.clone(), root.rt.clone());
+    let lang = root.view.lang;
+    let width = f32::from(window.viewport_size().width);
+    let wide = width >= 860.0;
+    let title = root.t("heroTitle");
+    let part = if lang == Lang::Zh { "声音" } else { "sound" };
+    let text = div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .text_size(px(if wide { 56. } else { 42. }))
+                .line_height(px(if wide { 60. } else { 46. }))
+                .font_weight(FontWeight::BOLD)
+                .mb(px(18.))
+                .child(gradient_text(title, part)),
+        )
+        .child(div().max_w(px(520.)).text_size(px(17.)).line_height(px(26.)).text_color(c(MUTED)).mb(px(24.)).child(root.t("heroSub")))
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(10.))
+                .child(button("go-send", root.t("send"), Btn::Primary, true, true, move |_, _| r1.dispatch(Event::Navigate { screen: Screen::Send })))
+                .child(button("go-recv", root.t("receive"), Btn::Normal, true, true, move |_, _| r2.dispatch(Event::Navigate { screen: Screen::Receive }))),
+        )
+        .child(div().mt(px(14.)).text_size(px(13.5)).text_color(c(FAINT)).child(root.t("heroNote")));
+    let hero = if wide {
+        div().w_full().flex().items_center().gap(px(40.)).child(text).child(div().w(px(380.)).flex_none().child(wave()))
+    } else {
+        div().w_full().flex().flex_col().gap(px(32.)).child(text).child(wave())
+    };
+    let site = |page: &str| if lang == Lang::Zh { format!("https://sonocode.link/zh/{page}") } else { format!("https://sonocode.link/{page}") };
+    let link = |id: &'static str, label: &str, url: String| {
         div()
-            .w_full()
-            .max_w(px(960.))
-            .h(px(height.max(440.)))
-            .mx_auto()
-            .px(px(28.))
-            .pt(px(title_inset(window) + 20.))
-            .pb(px(20.))
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .h(px(40.))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div().flex().items_center().gap(px(10.))
-                            .child(brand_mark(5.))
-                            .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child("Lumen Code")),
-                    )
-                    .child(
-                        div()
-                            .id("lang")
-                            .h(px(36.))
-                            .px(px(12.))
-                            .flex()
-                            .items_center()
-                            .rounded(px(10.))
-                            .text_size(px(12.))
-                            .text_color(c(MUTED))
-                            .cursor_pointer()
-                            .hover(|s| s.bg(white(0.04)).text_color(c(TEXT)))
-                            .child("中 / EN")
-                            .on_click(move |_, _, _| rt.dispatch(Event::ToggleLang)),
-                    ),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(
-                        div()
-                            .w_full()
-                            .max_w(px(520.))
-                            .flex()
-                            .flex_col()
-                            .items_center()
-                            .child(
-                                div()
-                                    .w_full()
-                                    .text_center()
-                                    .text_size(px(if compact { 30. } else { 38. }))
-                                    .line_height(px(if compact { 40. } else { 48. }))
-                                    .font_weight(FontWeight::BOLD)
-                                    .child(div().child(root.t("heroA")))
-                                    .child(div().child(gradient_text(root.t("heroB")))),
-                            )
-                            .child(
-                                div()
-                                    .w_full()
-                                    .max_w(px(420.))
-                                    .h(px(80.))
-                                    .flex_none()
-                                    .mt(px(if compact { 28. } else { 36. }))
-                                    .flex()
-                                    .gap(px(16.))
-                                    .child(choice(root, "choose-send", "screen", CYAN, root.t("sendTitle"), Screen::Send))
-                                    .child(choice(root, "choose-recv", "scan", PINK, root.t("recvTitle"), Screen::Receive)),
-                            ),
-                    ),
-            )
-            // Keep the source version available for reports, without another block of copy.
-            .child(
-                div()
-                    .flex_none()
-                    .pt(px(24.))
-                    .text_center()
-                    .text_size(px(11.))
-                    .font_family(MONO)
-                    .text_color(c(FAINT))
-                    .child(format!("{} {} · {}", root.t("buildLabel"), env!("CARGO_PKG_VERSION"), root.view.build)),
-            ),
-    )
+            .id(id)
+            .cursor_pointer()
+            .hover(|s| s.text_color(c(TEXT)))
+            .child(label.to_string())
+            .on_click(move |_, _, cx| cx.open_url(&url))
+    };
+    let footer = div()
+        .w_full()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(16.))
+        .pt(px(18.))
+        .border_t_1()
+        .border_color(line())
+        .text_size(px(13.))
+        .text_color(c(FAINT))
+        .child(link("privacy", root.t("privacy"), site("privacy")))
+        .child(link("terms", root.t("terms"), site("terms")))
+        .child(div().flex_1())
+        .child(div().font_family(MONO).text_size(px(12.)).child(format!("{} {}", root.t("version"), root.view.build)));
+    div()
+        .id("home")
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .overflow_y_scroll()
+        .child(
+            div()
+                .w_full()
+                .max_w(px(1040.))
+                .min_h_full()
+                .mx_auto()
+                .px(px(28.))
+                .flex()
+                .flex_col()
+                .child(div().flex_1().min_h(px(40.)))
+                .child(hero)
+                .child(div().flex_1().min_h(px(40.)))
+                .child(div().pb(px(20.)).child(footer)),
+        )
+        .into_any_element()
 }

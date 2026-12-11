@@ -1,13 +1,13 @@
 [package]
-name = "lumen-desktop"
-description = "Lumen Code for macOS, Windows and Linux: the GPUI shell over the shared Rust core (src/app/core)."
-version = "1.2.2"
+name = "sonocode-desktop"
+description = "SonoCode for macOS, Windows and Linux: the GPUI shell over the shared Rust core (src/app/core)."
+version = "0.1.0"
 edition = "2021"
 license = "MIT"
 publish = false
 
 [[bin]]
-name = "lumen"
+name = "sonocode"
 path = "src/main.rs"
 
 [dependencies]
@@ -16,18 +16,11 @@ path = "src/main.rs"
 gpui = { git = "https://github.com/zed-industries/zed" }
 # wayland + x11 are required on Linux (Zed pins gpui_linux default-features = false)
 gpui_platform = { git = "https://github.com/zed-industries/zed", features = ["font-kit", "wayland", "x11"] }
-lumen-app = { path = "../app/core" }
+sono-app = { path = "../app/core" }
+# the speaker and the microphone: CoreAudio, WASAPI, ALSA
+cpal = "0.18"
 futures = { version = "0.3", default-features = false, features = ["std"] }
 image = "0.25"
-
-# the webcam: AVFoundation, Media Foundation, Video4Linux. No `decoding` feature (it builds
-# mozjpeg from C): MJPEG frames are decoded with the image crate's pure-Rust decoder.
-[target.'cfg(target_os = "macos")'.dependencies]
-nokhwa = { version = "0.10", default-features = false, features = ["input-avfoundation"] }
-[target.'cfg(target_os = "windows")'.dependencies]
-nokhwa = { version = "0.10", default-features = false, features = ["input-msmf"] }
-[target.'cfg(target_os = "linux")'.dependencies]
-nokhwa = { version = "0.10", default-features = false, features = ["input-v4l"] }
 
 # unoptimised gpui and taffy draw a few frames a second; the debug build stays usable with these
 [profile.dev.package.taffy]
@@ -36,9 +29,9 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.image]
 opt-level = 3
-[profile.dev.package.lumen-code]
+[profile.dev.package.sonocode]
 opt-level = 3
-[profile.dev.package.lumen-app]
+[profile.dev.package.sono-app]
 opt-level = 3
 
 [profile.release]

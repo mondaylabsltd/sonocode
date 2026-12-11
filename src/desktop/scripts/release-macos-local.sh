@@ -14,16 +14,16 @@
 #   * the checkout IS the tag, with no local changes under src/ (except these scripts);
 #   * the keychain holds a "Developer ID Application" identity of the team (the most
 #     recently issued is taken; --identity SHA1 picks one);
-#   * the notary credentials work (--notary-profile NAME; tried by default: lumen-notary,
-#     then vela-notary — same Apple team);
+#   * the notary credentials work (--notary-profile NAME; tried by default: sonocode-notary,
+#     then lumen-notary, then vela-notary — same Apple team);
 #   * with --upload: the release exists and has no macOS images yet (--replace to overwrite).
 #
 # One-time setup, if no profile exists yet:
-#   xcrun notarytool store-credentials lumen-notary --apple-id YOU@example.com --team-id F9W689P9NE
+#   xcrun notarytool store-credentials sonocode-notary --apple-id YOU@example.com --team-id F9W689P9NE
 # It asks for an app-specific password (account.apple.com > Sign-In and Security).
 set -euo pipefail
 
-team="${LUMEN_TEAM_ID:-F9W689P9NE}"
+team="${SONO_TEAM_ID:-F9W689P9NE}"
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 repo_root="$(git -C "$root" rev-parse --show-toplevel)"
 
@@ -87,11 +87,11 @@ note "signing as: $signer ($identity)"
 
 # ------------------------------------------------------------ the notary --
 if [[ -z "$notary" ]]; then
-  for candidate in lumen-notary vela-notary; do
+  for candidate in sonocode-notary lumen-notary vela-notary; do
     if xcrun notarytool history --keychain-profile "$candidate" >/dev/null 2>&1; then notary="$candidate"; break; fi
   done
-  [[ -n "$notary" ]] || die "no working notary credentials (tried lumen-notary, vela-notary). Once, on this Mac:
-         xcrun notarytool store-credentials lumen-notary --apple-id YOU@example.com --team-id $team"
+  [[ -n "$notary" ]] || die "no working notary credentials (tried sonocode-notary, lumen-notary, vela-notary). Once, on this Mac:
+         xcrun notarytool store-credentials sonocode-notary --apple-id YOU@example.com --team-id $team"
 else
   xcrun notarytool history --keychain-profile "$notary" >/dev/null 2>&1 || die "the notary profile '$notary' does not work"
 fi
@@ -110,7 +110,7 @@ if (( upload )); then
 fi
 
 # ------------------------------------------------------------- the build --
-export LUMEN_SIGN_IDENTITY="$identity" LUMEN_NOTARY_PROFILE="$notary"
+export SONO_SIGN_IDENTITY="$identity" SONO_NOTARY_PROFILE="$notary"
 rm -rf "$root/dist/macos"
 "$root/scripts/build-macos-app.sh" --arch universal --notarize
 "$root/scripts/build-macos-app.sh" --arch arm64 --skip-build --notarize

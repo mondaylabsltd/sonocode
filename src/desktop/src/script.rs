@@ -1,127 +1,160 @@
-//! Drive the app from the LUMEN_SCRIPT environment variable, for tests without a mouse (as on
-//! iOS and Android): nav:<screen>, lang, tab:<file|text>, text:<s>, sendtext, demo:<bytes>,
-//! wait:<s>, tap, settings, play, accept, camera, close, json, capture:<n>, feed, bench:<frames>,
-//! file:<path>, size:<w>x<h> (window, in points), fullscreen, details (the receive panel's Details),
-//! stats (the result's Details).
+//! Drive the app without a mouse, for development and screenshots: `--script "<cmds>"` or
+//! SONO_SCRIPT, commands separated by `;`:
+//!
+//!   nav:<home|send|receive>  lang  tab:<file|text>  text:<s>  sendtext  json  file:<path>
+//!   demo:<bytes>  play  close  speed:<robust|normal|fast|fastest|max>  style:<genie|chimes|plain>
+//!   volume:<0.05..1>  listen  stop  again  pretty:<0|1>  wrap  font:<±n>  size:<w>x<h>
+//!   wait:<seconds>  diag  quit
+//!   loopback:<text>  loopback-json  loopback-file:<path>
+//!
+//! `loopback…` sends through a second, private core whose samples go straight into this one's
+//! receiver: a whole transfer with no speaker and no microphone (start the receiver first with
+//! `listen` under `--no-mic`). Use `--mute` for anything that plays.
 
 use crate::app::Root;
 use gpui::{AsyncWindowContext, WeakEntity};
-use lumen_app::app::{Event, Screen, SourceTab};
-use lumen_app::FrameRef;
-use std::time::Duration;
+use sono_app::app::{Event, Platform, Screen, SendPhase, SourceTab, Speed, Style};
+use sono_app::runtime::{Runtime, Update};
+use std::time::{Duration, Instant};
+
+const SAMPLE_JSON: &str = r#"{"name":"SonoCode","version":1,"big":12345678901234567890,"list":[1,2,3,{"deep":true}],"url":"https://sonocode.link/","note":"用声音传文件","nothing":null}"#;
 
 pub async fn run(this: WeakEntity<Root>, cx: &mut AsyncWindowContext, script: String) {
     cx.background_executor().timer(Duration::from_millis(600)).await;
-    let mut captured: Vec<(usize, usize, Vec<u8>)> = Vec::new();
-    for raw in script.split(';') {
+    for raw in script.split(';').map(str::trim).filter(|s| !s.is_empty()) {
         let (cmd, arg) = raw.split_once(':').unwrap_or((raw, ""));
-        eprintln!("[lumen-script] {raw}");
+        eprintln!("[sono-script] {raw}");
         let Ok(rt) = this.update(cx, |root, _| root.rt.clone()) else { return };
         match cmd {
             "nav" => rt.dispatch(Event::Navigate {
                 screen: match arg {
                     "send" => Screen::Send,
-                    "receive" => Screen::Receive,
+                    "receive" | "recv" => Screen::Receive,
                     _ => Screen::Home,
                 },
             }),
             "lang" => rt.dispatch(Event::ToggleLang),
             "tab" => rt.dispatch(Event::SourceTab { tab: if arg == "text" { SourceTab::Text } else { SourceTab::File } }),
-            "text" => rt.dispatch(Event::TextChanged { text: arg.into() }),
+            "text" => set_text(&this, cx, arg),
             "sendtext" => rt.dispatch(Event::SendText),
             "json" => {
-                rt.dispatch(Event::TextChanged {
-                    text: r#"{"name":"Lumen Code","version":1,"big":12345678901234567890,"list":[1,2,3,{"deep":true}],"url":"https://example.com/a?b=1","note":"把文件变成流动的光","nothing":null}"#.into(),
-                });
+                set_text(&this, cx, SAMPLE_JSON);
                 rt.dispatch(Event::SendText);
             }
-            "demo" => {
-                let n: usize = arg.parse().unwrap_or(20_000);
-                let mut x: u32 = 0x9e3779b9;
-                let bytes: Vec<u8> = (0..n)
-                    .map(|_| {
-                        x ^= x << 13;
-                        x ^= x >> 17;
-                        x ^= x << 5;
-                        x as u8
-                    })
-                    .collect();
-                rt.load_file(&format!("demo-{n}.bin"), bytes);
-            }
-            "wait" => cx.background_executor().timer(Duration::from_secs_f64(arg.parse().unwrap_or(1.0))).await,
-            "tap" => rt.dispatch(Event::TapCode),
-            "diag" => {
-                let v = rt.view();
-                let done = v.recv.done.as_ref().map_or(String::new(), |d| format!(" · done: {} {}", d.name, d.sub));
-                let metrics: Vec<String> = v.recv.metrics.iter().map(|m| format!("{} {}", m.label, m.value)).collect();
-                eprintln!("[lumen-diag] {:?} {} {} · {} · {} · {}{done} · build {} {}", v.recv.phase, v.recv.pct, v.recv.status, metrics.join(" "), v.recv.diag, v.recv.tip, env!("CARGO_PKG_VERSION"), v.build);
-            }
-            "fps" => rt.dispatch(Event::SetFps { value: arg.parse().unwrap_or(30) }),
-            "density" => rt.dispatch(Event::SetDensity {
-                value: match arg {
-                    "low" => lumen_app::geometry::Density::Low,
-                    "high" => lumen_app::geometry::Density::High,
-                    "max" => lumen_app::geometry::Density::Max,
-                    _ => lumen_app::geometry::Density::Auto,
-                },
-            }),
-            "mode" => rt.dispatch(Event::SetMode { value: arg.parse().unwrap_or(1) }),
-            "ecc" => rt.dispatch(Event::SetEcc { value: arg.parse().unwrap_or(1) }),
-            "info" => {
-                let v = rt.view();
-                let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-                eprintln!("[lumen-info] t={secs} {} · {} · {}", v.send.title, v.send.subtitle, v.send.details);
-            }
-            "settings" => rt.dispatch(Event::ToggleSettings),
-            "play" => rt.dispatch(Event::TogglePlay),
-            "accept" => rt.dispatch(Event::AcceptFlash),
-            "camera" => rt.dispatch(Event::OpenCamera),
             "file" => {
                 crate::app::load_path(&rt, std::path::Path::new(arg));
             }
+            "demo" => {
+                let n: usize = arg.parse().unwrap_or(2_000);
+                rt.load_file(&format!("demo-{n}.bin"), noise(n));
+            }
+            "play" => rt.dispatch(Event::TogglePlay),
+            "close" => rt.dispatch(Event::CloseSend),
+            "speed" => {
+                let value = match arg {
+                    "robust" => Speed::Robust,
+                    "normal" => Speed::Normal,
+                    "fastest" => Speed::Fastest,
+                    "max" => Speed::Max,
+                    _ => Speed::Fast,
+                };
+                rt.dispatch(Event::SetSpeed { value });
+            }
+            "style" => {
+                let value = match arg {
+                    "chimes" => Style::Chimes,
+                    "plain" => Style::Plain,
+                    _ => Style::Genie,
+                };
+                rt.dispatch(Event::SetStyle { value });
+            }
+            "volume" => rt.dispatch(Event::SetVolume { value: arg.parse().unwrap_or(0.05) }),
+            "listen" => rt.dispatch(Event::StartListening),
+            "stop" => rt.dispatch(Event::StopListening),
+            "again" => rt.dispatch(Event::ReceiveAnother),
+            "pretty" => rt.dispatch(Event::SetJsonView { pretty: arg != "0" }),
+            "wrap" => rt.dispatch(Event::ToggleWrap),
+            "font" => rt.dispatch(Event::SetFont { delta: arg.trim_start_matches('+').parse().unwrap_or(1) }),
             "size" => {
-                let (w, h) = arg.split_once('x').map_or((1280.0, 820.0), |(w, h)| (w.parse().unwrap_or(1280.0), h.parse().unwrap_or(820.0)));
+                let (w, h) = arg.split_once('x').map_or((1040.0, 800.0), |(w, h)| (w.parse().unwrap_or(1040.0), h.parse().unwrap_or(800.0)));
                 let _ = this.update_in(cx, |_, window, _| window.resize(gpui::size(gpui::px(w), gpui::px(h))));
             }
-            "fullscreen" => {
-                let _ = this.update_in(cx, |_, window, _| window.toggle_fullscreen());
+            "wait" => cx.background_executor().timer(Duration::from_secs_f64(arg.parse().unwrap_or(1.0))).await,
+            "diag" => {
+                let v = rt.view();
+                let r = &v.recv;
+                let progress = r.progress.as_ref().map_or(String::new(), |p| format!(" · {} {:.0}%", p.text, p.fraction * 100.0));
+                let done = v.done.as_ref().map_or(String::new(), |d| format!(" · done: {} {} {:?} {}", d.name, d.size_text, d.kind, d.time_text));
+                eprintln!(
+                    "[sono-diag] {:?} send {:?} playing={} played {} · recv {:?} {} · signal {} · sender {} · rate {} · level {}{progress}{done} · build {}",
+                    v.screen, v.send.phase, v.send.playing, v.send.played_text, r.phase, r.status_text, r.quality_text, r.sender_text, r.rate_text, r.level_text, v.build
+                );
             }
-            "details" => {
-                let _ = this.update(cx, |root, cx| {
-                    root.toggle_recv_details();
-                    cx.notify();
-                });
-            }
-            "stats" => rt.dispatch(Event::ToggleStats),
-            "close" => rt.dispatch(Event::CloseSend),
-            "capture" => {
-                captured.clear();
-                for _ in 0..arg.parse().unwrap_or(4) {
-                    let Some(f) = rt.send_frame() else { break };
-                    let (w, h, k) = (f.width as usize, f.height as usize, 3);
-                    let mut out = vec![0u8; w * k * h * k * 4];
-                    for y in 0..h * k {
-                        for x in 0..w * k {
-                            let si = ((y / k) * w + x / k) * 4;
-                            let di = (y * w * k + x) * 4;
-                            out[di..di + 4].copy_from_slice(&f.rgba[si..si + 4]);
-                        }
-                    }
-                    captured.push((w * k, h * k, out));
+            "loopback" => loopback(&rt, cx, sono_app::content::TEXT_NAME.into(), arg.as_bytes().to_vec()).await,
+            "loopback-json" => loopback(&rt, cx, sono_app::content::TEXT_NAME.into(), SAMPLE_JSON.as_bytes().to_vec()).await,
+            "loopback-file" => match std::fs::read(arg) {
+                Ok(bytes) => {
+                    let name = std::path::Path::new(arg).file_name().map_or("file".into(), |n| n.to_string_lossy().into_owned());
+                    loopback(&rt, cx, name, bytes).await
                 }
+                Err(e) => eprintln!("[sono-script] cannot read {arg}: {e}"),
+            },
+            "quit" => {
+                let _ = cx.update(|_, cx| cx.quit());
+                return;
             }
-            "feed" => {
-                for (w, h, rgba) in &captured {
-                    rt.scan_image(&FrameRef::rgba(*w, *h, rgba));
-                    cx.background_executor().timer(Duration::from_millis(80)).await;
-                }
-            }
-            "bench" => {
-                let n = arg.parse().unwrap_or(300);
-                let summary = cx.background_executor().spawn(async move { lumen_app::engine::bench::run(n).summary() }).await;
-                eprintln!("[lumen-bench] {summary}");
-            }
-            _ => eprintln!("[lumen-script] unknown command {raw}"),
+            _ => eprintln!("[sono-script] unknown command {raw}"),
         }
     }
+}
+
+/// The text box and the core both take the text (as if typed).
+fn set_text(this: &WeakEntity<Root>, cx: &mut AsyncWindowContext, text: &str) {
+    let text = text.to_string();
+    let _ = this.update(cx, |root, cx| {
+        root.text_area.update(cx, |t, cx| t.set_text(text.clone(), cx));
+        root.rt.dispatch(Event::TextChanged { text });
+    });
+}
+
+fn noise(n: usize) -> Vec<u8> {
+    let mut x: u32 = 0x9e37_79b9;
+    (0..n)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            x as u8
+        })
+        .collect()
+}
+
+/// Sends `bytes` from a second core straight into `rx`'s receiver, ten times faster than real
+/// time, until `rx` has the file (or two minutes of sound went by).
+async fn loopback(rx: &Runtime, cx: &mut AsyncWindowContext, name: String, bytes: Vec<u8>) {
+    let rx = rx.clone();
+    let worker = std::thread::spawn(move || {
+        let tx = Runtime::new(|_: Update| {});
+        tx.dispatch(Event::Start { locale: "en".into(), platform: Platform::Desktop });
+        tx.load_file(&name, bytes);
+        let t0 = Instant::now();
+        while tx.view().send.phase != SendPhase::Ready {
+            if t0.elapsed() > Duration::from_secs(30) {
+                eprintln!("[sono-script] loopback: the sender never got ready");
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let mut seconds = 0.0;
+        while seconds < 120.0 && rx.view().done.is_none() {
+            rx.audio_in(tx.audio_out(4_800, 48_000), 48_000);
+            seconds += 0.1;
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        eprintln!("[sono-script] loopback: {seconds:.1} s of sound, received: {}", rx.view().done.is_some());
+    });
+    while !worker.is_finished() {
+        cx.background_executor().timer(Duration::from_millis(100)).await;
+    }
+    let _ = worker.join();
 }

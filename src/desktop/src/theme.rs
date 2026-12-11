@@ -1,27 +1,32 @@
-//! Design tokens of the web demo (`src/web/css/app.css`) and the few widgets every screen uses.
+//! The website's design tokens (`src/website/src/app.css`) and the widgets every screen uses.
 
 use gpui::{
-    canvas, div, fill, point, prelude::*, px, rgb, rgba, size, svg, App, Bounds, ClickEvent, Corners, DispatchPhase, Div, ElementId,
-    FontWeight, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Rgba, ScrollWheelEvent, SharedString, Stateful,
-    Window,
+    canvas, div, fill, linear_color_stop, linear_gradient, point, prelude::*, px, rgb, size, svg, App, Bounds, Corners, DispatchPhase, Div,
+    ElementId, FontWeight, HighlightStyle, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Rgba, ScrollWheelEvent,
+    SharedString, Stateful, StyledText, Window,
 };
 use std::cell::Cell;
 use std::rc::Rc;
 
-pub const BG: u32 = 0x07090d;
-pub const INK: u32 = 0x0a0d14;
-pub const TEXT: u32 = 0xe9edf4;
-pub const MUTED: u32 = 0x8b94a7;
-pub const FAINT: u32 = 0x5b6476;
-pub const CYAN: u32 = 0x22d8ff;
-pub const PINK: u32 = 0xff3d9a;
-pub const AMBER: u32 = 0xffd60a;
-pub const GREEN: u32 = 0x2bdc74;
-pub const RED: u32 = 0xff5468;
-pub const PAPER: u32 = 0xf2f4f8;
-pub const MARK_DARK: u32 = 0x1b2130;
-/// The web's `--panel-solid`: the send bar and settings.
-pub const PANEL_SOLID: u32 = 0x11151e;
+pub const BG: u32 = 0x08090d;
+pub const BG2: u32 = 0x0d1017;
+pub const PANEL: u32 = 0x11141c;
+pub const PANEL2: u32 = 0x161a24;
+pub const TEXT: u32 = 0xeaedf3;
+pub const MUTED: u32 = 0x8c94a6;
+pub const FAINT: u32 = 0x5c6476;
+pub const ACCENT: u32 = 0x7c9cff;
+pub const ACCENT2: u32 = 0x5ee6c3;
+pub const VIOLET: u32 = 0x9b7cff;
+pub const WARM: u32 = 0xffb86b;
+pub const RED: u32 = 0xff6b7d;
+/// Bars of a microphone that hears no sender yet.
+pub const IDLE_BAR: u32 = 0x3a4258;
+/// Text on the primary (gradient) buttons.
+pub const ON_ACCENT: u32 = 0x0b0d14;
+
+pub const RADIUS: f32 = 18.0;
+pub const RADIUS_SM: f32 = 11.0;
 
 pub fn c(hex: u32) -> Hsla {
     rgb(hex).into()
@@ -38,9 +43,12 @@ pub fn line() -> Hsla {
 pub fn line2() -> Hsla {
     white(0.14)
 }
-/// Panels over a playing code or live video: no blur, mostly opaque.
-pub fn panel() -> Hsla {
-    rgba(0x11151ef2).into()
+
+/// A colour at an opacity.
+pub fn tint(hex: u32, a: f32) -> Hsla {
+    let mut r: Rgba = rgb(hex);
+    r.a = a;
+    r.into()
 }
 
 /// Monospace face: Menlo ships with macOS, Consolas with Windows, DejaVu Sans Mono with most
@@ -52,144 +60,113 @@ pub const MONO: &str = "Consolas";
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub const MONO: &str = "DejaVu Sans Mono";
 
-/// The strip macOS's transparent title bar lays over the content (its traffic lights); on
-/// Windows and Linux the system title bar sits above the content instead.
-pub fn title_inset(window: &Window) -> f32 {
+/// Room the top bar leaves on its left for macOS's traffic lights (the title bar is transparent
+/// and the content runs under it); Windows and Linux have the system title bar above.
+pub fn traffic_inset(window: &Window) -> f32 {
     if cfg!(target_os = "macos") && !window.is_fullscreen() {
-        28.0
+        74.0
     } else {
         0.0
     }
 }
 
-/// Top of the bars that float over the code or the camera (home button, status).
-pub const BAR_TOP: f32 = if cfg!(target_os = "macos") { 36.0 } else { 12.0 };
-
-pub fn icon(name: &str, size: f32, color: Hsla) -> impl IntoElement {
+pub fn icon(name: &str, size: f32, color: Hsla) -> gpui::Svg {
     svg().path(SharedString::from(format!("icons/{name}.svg"))).size(px(size)).text_color(color).flex_none()
 }
 
-/// The brand mark: a tiny 3×3 code.
-pub fn brand_mark(cell: f32) -> Div {
-    let colors = [CYAN, MARK_DARK, PINK, MARK_DARK, PAPER, AMBER, MARK_DARK, CYAN, GREEN];
-    let gap = cell * 3.0 / 7.0;
-    let mut grid = div().flex().flex_col().gap(px(gap));
-    for r in 0..3 {
-        let mut row = div().flex().gap(px(gap));
-        for col in 0..3 {
-            row = row.child(div().size(px(cell)).rounded(px(cell * 2.0 / 7.0)).bg(c(colors[r * 3 + col])));
-        }
-        grid = grid.child(row);
-    }
+/// The brand mark: three rounded sound bars (teal, blue, teal) in a rounded square.
+pub fn mark(side: f32) -> Div {
+    let k = side / 30.0;
+    let bar = |h: f32, color: u32| div().w(px(3.5 * k)).h(px(h * k)).rounded(px(2.0 * k)).bg(c(color));
     div()
-        .p(px(cell * 6.0 / 7.0))
-        .rounded(px(cell * 9.0 / 7.0))
-        .bg(c(INK))
+        .size(px(side))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(3.0 * k))
+        .rounded(px(9.0 * k))
+        .bg(linear_gradient(140., linear_color_stop(c(0x1a2140), 0.), linear_color_stop(c(0x10131c), 1.)))
         .border_1()
         .border_color(line2())
-        .child(grid)
+        .child(bar(8.0, ACCENT2))
+        .child(bar(15.0, ACCENT))
+        .child(bar(11.0, ACCENT2))
 }
 
-type Handler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
+/// Text with `part` in the hero gradient (teal → blue → violet), one colour per character.
+pub fn gradient_text(text: &str, part: &str) -> StyledText {
+    let stops: [(f32, Rgba); 3] = [(0.0, rgb(ACCENT2)), (0.6, rgb(ACCENT)), (1.0, rgb(0xb28cff))];
+    let mut highlights = Vec::new();
+    if let Some(start) = (!part.is_empty()).then(|| text.find(part)).flatten() {
+        let n = part.chars().count().max(1) as f32;
+        for (i, (at, ch)) in part.char_indices().enumerate() {
+            // the colour at the middle of each character
+            let t = (i as f32 + 0.5) / n;
+            let (a, b) = if t <= stops[1].0 { (stops[0], stops[1]) } else { (stops[1], stops[2]) };
+            let k = ((t - a.0) / (b.0 - a.0)).clamp(0.0, 1.0);
+            let mix = Rgba { r: a.1.r + (b.1.r - a.1.r) * k, g: a.1.g + (b.1.g - a.1.g) * k, b: a.1.b + (b.1.b - a.1.b) * k, a: 1.0 };
+            let color: Hsla = mix.into();
+            let from = start + at;
+            highlights.push((from..from + ch.len_utf8(), HighlightStyle { color: Some(color), ..Default::default() }));
+        }
+    }
+    StyledText::new(text.to_string()).with_highlights(highlights)
+}
 
-/// A text button (`.btn`, `.btn.primary`).
-pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, primary: bool, enabled: bool, on: impl Fn(&mut Window, &mut App) + 'static) -> Stateful<Div> {
-    let handler: Handler = Box::new(move |_, w, cx| on(w, cx));
+#[derive(Clone, Copy, PartialEq)]
+pub enum Btn {
+    /// The gradient button with dark text.
+    Primary,
+    Normal,
+    /// No background until hovered.
+    Ghost,
+}
+
+/// A pill button (`.btn`, `.btn.primary`, `.btn.ghost`; `big`: `.btn.big`).
+pub fn button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    kind: Btn,
+    big: bool,
+    enabled: bool,
+    on: impl Fn(&mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
     let mut b = div()
         .id(id)
         .flex()
+        .flex_none()
         .items_center()
         .justify_center()
         .gap(px(8.))
-        .min_h(px(44.))
-        .px(px(18.))
-        .rounded(px(12.))
-        .text_size(px(15.))
+        .min_h(px(if big { 54. } else { 44. }))
+        .px(px(if big { 30. } else { 20. }))
+        .rounded_full()
+        .border_1()
+        .text_size(px(if big { 17. } else { 15. }))
         .font_weight(FontWeight::SEMIBOLD)
+        .whitespace_nowrap()
         .child(label.into());
-    b = if primary {
-        b.bg(c(PAPER)).text_color(c(INK)).hover(|s| s.bg(gpui::white()))
-    } else {
-        b.bg(white(0.04)).border_1().border_color(line2()).text_color(c(TEXT)).hover(|s| s.bg(white(0.08)))
+    b = match kind {
+        Btn::Primary => b
+            .bg(linear_gradient(135., linear_color_stop(c(ACCENT), 0.), linear_color_stop(c(VIOLET), 1.)))
+            .border_color(gpui::transparent_black())
+            .text_color(c(ON_ACCENT))
+            .when(enabled, |b| b.hover(|s| s.bg(linear_gradient(135., linear_color_stop(c(0x8ba8ff), 0.), linear_color_stop(c(0xa98cff), 1.))))),
+        Btn::Normal => b.bg(c(PANEL2)).border_color(line2()).text_color(c(TEXT)).when(enabled, |b| b.hover(|s| s.bg(c(0x1d2230)))),
+        Btn::Ghost => b.border_color(line2()).text_color(c(TEXT)).when(enabled, |b| b.hover(|s| s.bg(c(PANEL2)))),
     };
     if enabled {
-        b.cursor_pointer().on_click(handler)
+        b.cursor_pointer().on_click(move |_, w, cx| on(w, cx))
     } else {
-        b.opacity(0.4)
+        b.opacity(0.45)
     }
 }
 
-/// A square icon button (`.btn.icon`).
-pub fn icon_button(id: impl Into<ElementId>, name: &str, active: bool, on: impl Fn(&mut Window, &mut App) + 'static) -> Stateful<Div> {
-    div()
-        .id(id)
-        .flex()
-        .items_center()
-        .justify_center()
-        .size(px(44.))
-        .flex_none()
-        .rounded(px(12.))
-        .bg(if active { white(0.12) } else { white(0.04) })
-        .border_1()
-        .border_color(line2())
-        .hover(|s| s.bg(white(0.1)))
-        .cursor_pointer()
-        .child(icon(name, 20., c(TEXT)))
-        .on_click(move |_, w, cx| on(w, cx))
-}
-
-/// The web's `.tbtn`: small tool buttons in the reader.
-pub fn tool_button(id: impl Into<ElementId>, pressed: bool, child: impl IntoElement, on: impl Fn(&mut Window, &mut App) + 'static) -> Stateful<Div> {
-    div()
-        .id(id)
-        .flex()
-        .items_center()
-        .justify_center()
-        .min_w(px(36.))
-        .h(px(34.))
-        .px(px(8.))
-        .rounded(px(9.))
-        .bg(if pressed { white(0.12) } else { white(0.04) })
-        .border_1()
-        .border_color(if pressed { line2() } else { line() })
-        .text_color(if pressed { c(TEXT) } else { c(MUTED) })
-        .cursor_pointer()
-        .hover(|s| s.bg(white(0.08)))
-        .child(child)
-        .on_click(move |_, w, cx| on(w, cx))
-}
-
-/// A segmented control (`.seg`).
-pub fn segmented<T: Clone + PartialEq + 'static>(
-    id: &str,
-    items: Vec<(T, SharedString)>,
-    selected: T,
-    min_w: f32,
-    pick: impl Fn(T, &mut Window, &mut App) + 'static,
-) -> Div {
-    seg(id, items, selected, min_w, false, pick)
-}
-
-/// A segmented control whose buttons share its whole width (the send settings' `.seg`).
-pub fn segmented_fill<T: Clone + PartialEq + 'static>(
-    id: &str,
-    items: Vec<(T, SharedString)>,
-    selected: T,
-    pick: impl Fn(T, &mut Window, &mut App) + 'static,
-) -> Div {
-    seg(id, items, selected, 0., true, pick)
-}
-
-fn seg<T: Clone + PartialEq + 'static>(
-    id: &str,
-    items: Vec<(T, SharedString)>,
-    selected: T,
-    min_w: f32,
-    fill: bool,
-    pick: impl Fn(T, &mut Window, &mut App) + 'static,
-) -> Div {
-    let pick = std::rc::Rc::new(pick);
-    let mut row = div().flex().p(px(3.)).gap(px(2.)).rounded(px(11.)).bg(white(0.05)).border_1().border_color(line());
+/// The web's `.seg`: a pill holding pill buttons; the chosen one is raised.
+pub fn segmented<T: Clone + PartialEq + 'static>(id: &str, items: Vec<(T, SharedString)>, selected: T, pick: impl Fn(T, &mut Window, &mut App) + 'static) -> Div {
+    let pick = Rc::new(pick);
+    let mut row = div().flex().flex_none().p(px(4.)).gap(px(4.)).rounded_full().bg(c(BG2)).border_1().border_color(line());
     for (i, (value, label)) in items.into_iter().enumerate() {
         let on = value == selected;
         let pick = pick.clone();
@@ -199,15 +176,15 @@ fn seg<T: Clone + PartialEq + 'static>(
                 .flex()
                 .items_center()
                 .justify_center()
-                .min_h(px(if fill { 34. } else { 32. }))
-                .min_w(px(min_w))
-                .px(px(if fill { 6. } else { 11. }))
-                .when(fill, |d| d.flex_1())
-                .rounded(px(8.))
-                .text_size(px(13.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .when(on, |d| d.bg(white(0.12)).text_color(c(TEXT)))
-                .when(!on, |d| d.text_color(c(MUTED)).hover(|s| s.text_color(c(TEXT))).cursor_pointer())
+                .px(px(16.))
+                .py(px(7.))
+                .rounded_full()
+                .border_1()
+                .text_size(px(14.5))
+                .font_weight(FontWeight::MEDIUM)
+                .whitespace_nowrap()
+                .when(on, |d| d.bg(c(PANEL2)).border_color(line2()).text_color(c(TEXT)))
+                .when(!on, |d| d.border_color(gpui::transparent_black()).text_color(c(MUTED)).hover(|s| s.text_color(c(TEXT))).cursor_pointer())
                 .child(label)
                 .on_click(move |_, w, cx| {
                     if !on {
@@ -219,69 +196,141 @@ fn seg<T: Clone + PartialEq + 'static>(
     row
 }
 
-pub fn status_dot(live: bool, warn: bool) -> Div {
-    let dot = div().size(px(8.)).rounded_full().bg(c(if live { GREEN } else if warn { AMBER } else { FAINT }));
-    div().size(px(16.)).flex().items_center().justify_center().when(live, |d| d.rounded_full().bg(rgba(0x2bdc7426))).child(dot)
+/// A panel (`.panel`).
+pub fn panel() -> Div {
+    div().w_full().p(px(22.)).rounded(px(RADIUS)).bg(c(PANEL)).border_1().border_color(line())
 }
 
-/// Rounded tinted square holding an icon (`.drop-art`, `.choice .ico`).
-pub fn icon_tile(name: &str, tint: u32, size: f32) -> Div {
-    let mut bg: Rgba = rgb(tint);
-    bg.a = 0.11;
-    div().size(px(size)).flex_none().rounded(px(size * 0.28)).bg(bg).flex().items_center().justify_center().child(icon(name, size * 0.46, c(tint)))
+/// A small muted line (`.tip`).
+pub fn tip(text: impl Into<SharedString>) -> Div {
+    div().text_size(px(13.5)).line_height(px(21.)).text_color(c(MUTED)).child(text.into())
 }
 
-pub fn panel_box() -> Div {
-    div().rounded(px(16.)).bg(panel()).border_1().border_color(line()).shadow_lg()
+/// An error line (`.tip.err`).
+pub fn err(text: impl Into<SharedString>) -> Div {
+    tip(text).text_color(c(RED))
 }
 
-/// The shared pre-transfer form: one header, one action area and a separate mode switch.
-pub fn entry_panel(icon_name: &str, tint: u32, title: &str) -> Div {
+/// A small label (`.field > span`).
+pub fn field_label(text: impl Into<SharedString>) -> Div {
+    div().text_size(px(13.)).text_color(c(MUTED)).child(text.into())
+}
+
+/// The status pill (`.pill`, `.pill.live` with its dot).
+pub fn pill(text: impl Into<SharedString>, live: bool) -> Div {
+    let mut p = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(6.))
+        .px(px(10.))
+        .py(px(3.))
+        .rounded_full()
+        .bg(white(0.07))
+        .text_size(px(12.5))
+        .whitespace_nowrap()
+        .text_color(c(if live { ACCENT2 } else { MUTED }));
+    if live {
+        p = p.child(div().size(px(7.)).rounded_full().bg(c(ACCENT2)));
+    }
+    p.child(text.into())
+}
+
+/// One figure of the stats row (`.stat`).
+pub fn stat(label: impl Into<SharedString>, value: impl Into<SharedString>) -> Div {
     div()
-        .w(px(420.)).max_w_full().h(px(520.)).flex_none().p(px(24.)).rounded(px(24.))
-        .bg(c(0x0c1017)).border_1().border_color(line())
-        .flex().flex_col()
-        .child(
-            div().flex().items_center().gap(px(12.)).mb(px(24.))
-                .child(icon_tile(icon_name, tint, 44.))
-                .child(div().text_size(px(22.)).font_weight(FontWeight::SEMIBOLD).child(title.to_string())),
-        )
+        .flex_1()
+        .min_w(px(120.))
+        .px(px(14.))
+        .py(px(12.))
+        .rounded(px(RADIUS_SM))
+        .bg(c(BG2))
+        .border_1()
+        .border_color(line())
+        .child(div().text_size(px(12.)).text_color(c(MUTED)).whitespace_nowrap().child(label.into()))
+        .child(div().text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).whitespace_nowrap().overflow_hidden().text_ellipsis().child(value.into()))
 }
 
-pub fn entry_stage(content: impl IntoElement, height: f32) -> Stateful<Div> {
-    div().id("entry-stage").size_full().overflow_y_scroll().child(
-        div().w_full().min_h(px(height)).flex().items_center().justify_center()
-            .px(px(20.)).py(px(64.)).child(content),
+/// A horizontal progress bar (`.bar`), `fraction` 0..1.
+pub fn progress_bar(fraction: f32) -> Div {
+    div().h(px(10.)).w_full().rounded_full().bg(c(BG2)).border_1().border_color(line()).overflow_hidden().child(
+        div()
+            .h_full()
+            .w(gpui::relative(fraction.clamp(0.0, 1.0)))
+            .rounded_full()
+            .bg(linear_gradient(90., linear_color_stop(c(ACCENT2), 0.), linear_color_stop(c(ACCENT), 1.))),
     )
 }
 
-pub fn entry_switch(id: &'static str, label: &str, on: impl Fn(&mut Window, &mut App) + 'static) -> Stateful<Div> {
-    div().id(id).w_full().mt_auto().pt(px(8.)).min_h(px(52.)).flex_none()
-        .border_t_1().border_color(line()).flex().items_center().justify_center().gap(px(6.))
-        .text_size(px(14.)).text_color(c(MUTED)).cursor_pointer()
-        .hover(|s| s.text_color(c(TEXT)))
-        .child(label.to_string()).child(icon("arrow", 16., c(MUTED)))
-        .on_click(move |_, window, cx| on(window, cx))
+/// The stage: the live spectrum bars, with a line of text and a pill at its bottom
+/// (`.stage`, its canvas and `.over`). `heard`: the gradient bars; otherwise grey.
+pub fn stage(bars: Vec<f32>, colored: bool, name: impl Into<SharedString>, status: Div) -> Div {
+    let painter = canvas(
+        |_, _, _| {},
+        move |b: Bounds<gpui::Pixels>, _, window, _| {
+            let n = bars.len().max(1);
+            let (x0, y0) = (f32::from(b.origin.x), f32::from(b.origin.y));
+            let (w, h) = (f32::from(b.size.width), f32::from(b.size.height));
+            let bw = w / n as f32;
+            for (i, &v) in bars.iter().enumerate() {
+                let v = v.clamp(0.02, 1.0);
+                let bh = v * h * 0.62;
+                let x = x0 + i as f32 * bw + bw * 0.22;
+                let y = y0 + h * 0.42 - bh / 2.0;
+                let bounds = Bounds::new(point(px(x), px(y)), size(px(bw * 0.56), px(bh)));
+                let color: gpui::Background = if colored {
+                    // the web's gradient runs from teal at the bottom of the canvas to blue at its top
+                    let at = |yy: f32| 1.0 - ((yy - y0) / h).clamp(0.0, 1.0);
+                    let mix = |t: f32| -> Hsla {
+                        let (a, z) = (rgb(ACCENT2), rgb(ACCENT));
+                        Rgba { r: a.r + (z.r - a.r) * t, g: a.g + (z.g - a.g) * t, b: a.b + (z.b - a.b) * t, a: 1.0 }.into()
+                    };
+                    linear_gradient(0., linear_color_stop(mix(at(y + bh)), 0.), linear_color_stop(mix(at(y)), 1.))
+                } else {
+                    c(IDLE_BAR).into()
+                };
+                window.paint_quad(fill(bounds, color).corner_radii(Corners::all(px(bw * 0.28))));
+            }
+        },
+    )
+    .size_full();
+    div()
+        .w_full()
+        .h(px(180.))
+        .flex_none()
+        .relative()
+        .rounded(px(RADIUS))
+        .border_1()
+        .border_color(line())
+        .overflow_hidden()
+        .bg(linear_gradient(180., linear_color_stop(c(0x182040), 0.), linear_color_stop(c(PANEL), 0.6)))
+        .child(painter)
+        .child(
+            div()
+                .absolute()
+                .left(px(16.))
+                .right(px(16.))
+                .bottom(px(14.))
+                .flex()
+                .items_end()
+                .justify_between()
+                .gap(px(12.))
+                .child(div().min_w_0().font_weight(FontWeight::SEMIBOLD).whitespace_nowrap().overflow_hidden().text_ellipsis().child(name.into()))
+                .child(status),
+        )
 }
 
 /// Drag state of a slider that outlives each render.
 #[derive(Clone, Default)]
 pub struct SliderState {
-    pub dragging: Rc<Cell<bool>>,
+    dragging: Rc<Cell<bool>>,
     scroll: Rc<Cell<f32>>,
     last: Rc<Cell<f32>>,
 }
 
-/// The web's range input: a track, a cyan fill and a round thumb. Drag it, click anywhere on
-/// it, or scroll over it; `on_change` gets each new whole-step value once.
-pub fn slider(
-    state: &SliderState,
-    value: f32,
-    min: f32,
-    max: f32,
-    width: f32,
-    on_change: impl Fn(f32, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
+/// The web's range input: a track, an accent fill and a round thumb, from `min` to `max` in
+/// `step`s. Drag it, click anywhere on it, or scroll over it; `on_change` gets each new value once.
+pub fn slider(state: &SliderState, value: f32, min: f32, max: f32, step: f32, on_change: impl Fn(f32, &mut Window, &mut App) + 'static) -> impl IntoElement {
     let st = state.clone();
     let on_change = Rc::new(on_change);
     let body = canvas(
@@ -298,19 +347,20 @@ pub fn slider(
                 window.paint_quad(fill(b, color).corner_radii(Corners::all(px(2.0))));
             };
             track(left, left + span, line2(), window);
-            track(left, x, c(CYAN), window);
+            track(left, x, c(ACCENT), window);
             let thumb = |rad: f32, color: Hsla, dy: f32, window: &mut Window| {
                 let b = Bounds::new(point(px(x - rad), px(cy - rad + dy)), size(px(2.0 * rad), px(2.0 * rad)));
                 window.paint_quad(fill(b, color).corner_radii(Corners::all(px(rad))));
             };
             thumb(r + 1.0, Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.3 }.into(), 1.0, window);
-            thumb(r, gpui::white(), 0.0, window);
+            thumb(r, c(ACCENT), 0.0, window);
 
-            let pick = move |x: f32| (min + ((x - left) / span).clamp(0.0, 1.0) * (max - min)).round();
+            let quantize = move |v: f32| (min + ((v - min) / step).round() * step).clamp(min, max);
+            let pick = move |x: f32| quantize(min + ((x - left) / span).clamp(0.0, 1.0) * (max - min));
             let emit = {
                 let (st, on_change) = (st.clone(), on_change.clone());
                 move |v: f32, window: &mut Window, cx: &mut App| {
-                    if v != st.last.get() || v != value {
+                    if (v - st.last.get()).abs() > step / 4.0 || (v - value).abs() > step / 4.0 {
                         st.last.set(v);
                         on_change(v, window, cx);
                     }
@@ -353,12 +403,12 @@ pub fn slider(
                     let steps = (acc / 12.0).trunc();
                     st.scroll.set(acc - steps * 12.0);
                     if steps != 0.0 {
-                        emit((value + steps).clamp(min, max), window, cx);
+                        emit(quantize(value + steps * step), window, cx);
                     }
                 });
             }
         },
     )
     .size_full();
-    div().w(px(width)).h(px(32.)).cursor_pointer().child(body)
+    div().w_full().h(px(32.)).cursor_pointer().child(body)
 }

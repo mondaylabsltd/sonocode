@@ -2,12 +2,12 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
   Hardened-runtime entitlements for the Developer ID build (scripts/build-macos-app.sh).
-  Notarization requires the hardened runtime, and under it the camera is closed unless
-  the app declares it: the receiver would get no frames and no permission prompt.
+  Notarization requires the hardened runtime, and under it the microphone is closed unless
+  the app declares it: the receiver would hear silence and macOS would never ask.
 -->
 <plist version="1.0">
 <dict>
-    <key>com.apple.security.device.camera</key>
+    <key>com.apple.security.device.audio-input</key>
     <true/>
 </dict>
 </plist>

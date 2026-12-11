@@ -1,10 +1,10 @@
 [Desktop Entry]
 Type=Application
-Name=Lumen Code
-GenericName=Screen-to-camera file transfer
-Comment=Send files as an animated colour code; receive them with a camera
-Exec=lumen
-Icon=ltd.mondaylabs.lumencode
+Name=SonoCode
+GenericName=File transfer with sound
+Comment=Send files as a soft melody from a loudspeaker; receive them with a microphone
+Exec=sonocode
+Icon=ltd.mondaylabs.sonocode
 Terminal=false
-Categories=Utility;FileTransfer;
-Keywords=transfer;camera;qr;offline;
+Categories=Utility;FileTransfer;Audio;
+Keywords=transfer;sound;audio;microphone;offline;

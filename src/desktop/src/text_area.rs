@@ -8,12 +8,12 @@ use gpui::{
 };
 use std::ops::Range;
 
-use crate::theme::{c, white, CYAN, FAINT, TEXT};
+use crate::theme::{c, tint, white, ACCENT, BG2, FAINT, RADIUS_SM, TEXT};
 
-actions!(lumen_text, [Backspace, Newline, Paste, Copy, SelectAll, Submit]);
+actions!(sono_text, [Backspace, Newline, Paste, Copy, SelectAll, Submit]);
 
 pub fn bind_keys(cx: &mut App) {
-    let ctx = Some("LumenText");
+    let ctx = Some("SonoText");
     cx.bind_keys([
         KeyBinding::new("backspace", Backspace, ctx),
         KeyBinding::new("enter", Newline, ctx),
@@ -202,13 +202,13 @@ impl Render for TextArea {
         } else {
             let mut d = div().text_color(c(TEXT)).whitespace_normal();
             if self.all {
-                d = d.bg(gpui::rgba(0x22d8ff40));
+                d = d.bg(tint(ACCENT, 0.3));
             }
             d.child(self.content.clone())
         };
         div()
             .id("text-area")
-            .key_context("LumenText")
+            .key_context("SonoText")
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::backspace))
             .on_action(cx.listener(Self::newline))
@@ -224,19 +224,19 @@ impl Render for TextArea {
             .cursor(CursorStyle::IBeam)
             .relative()
             .w_full()
-            .h(px(140.))
+            .h(px(180.))
             .flex_none()
             .overflow_y_scroll()
             .p(px(14.))
-            .rounded(px(14.))
-            .bg(gpui::rgba(0x0000004d))
+            .rounded(px(RADIUS_SM))
+            .bg(c(BG2))
             .border_1()
-            .border_color(if focused { gpui::rgba(0x22d8ff8c).into() } else { white(0.14) })
+            .border_color(if focused { c(ACCENT) } else { white(0.14) })
             .text_size(px(15.))
             .line_height(px(22.))
             .child(
                 div().flex().flex_wrap().items_end().child(body).when(focused && !self.all, |d| {
-                    d.child(div().w(px(2.)).h(px(18.)).mb(px(2.)).bg(c(CYAN)))
+                    d.child(div().w(px(2.)).h(px(18.)).mb(px(2.)).bg(c(ACCENT)))
                 }),
             )
             .child(

@@ -189,7 +189,8 @@ impl SendAudio {
             st.conv = None;
             st.converted.clear();
         }
-        let target = if st.playing && st.sender.is_some() { st.volume } else { 0.0 };
+        // (while the producer makes a frame it holds the sender: that is not a pause)
+        let target = if st.playing && (st.sender.is_some() || st.busy) { st.volume } else { 0.0 };
         let mut out = vec![0.0f32; frames];
         if st.gain == 0.0 && target == 0.0 {
             return out;

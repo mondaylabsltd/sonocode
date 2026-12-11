@@ -1,60 +1,47 @@
 //! The root view: runs the core, shows its view model and performs what it asks for.
 
-use crate::camera::Camera;
+use crate::audio::{self, Mic, MicOpen, Speaker};
 use crate::text_area::TextArea;
-use crate::theme::{c, BG};
-use crate::{home, platform, recv, send, ToggleFullScreen};
+use crate::theme::*;
+use crate::{home, options, platform, recv, send, ToggleFullScreen};
 use futures::StreamExt;
 use gpui::{
-    div, prelude::*, ClipboardItem, Context, Entity, ExternalPaths, FocusHandle, KeyDownEvent, PathPromptOptions, RenderImage, Window,
+    div, prelude::*, px, AnyElement, ClipboardItem, Context, Entity, ExternalPaths, FocusHandle, FontWeight, KeyDownEvent, MouseButton,
+    PathPromptOptions, RenderImage, SharedString, Window,
 };
-use lumen_app::app::{CameraError, Event, HapticKind, Platform, Screen, ShellOp, ShellOutput};
-use lumen_app::engine::send::{CellFrame, StaticLayout};
-use lumen_app::i18n::{labels, Lang};
-use lumen_app::runtime::{ReaderContent, Runtime, ShellRequest, Update};
-use lumen_app::{FrameRef, ViewModel};
-use std::cell::Cell;
+use sono_app::app::{Event, MicError, Platform, RecvPhase, Screen, SendPhase, ShellOp, ShellOutput, MAX_FILE};
+use sono_app::i18n::{labels, Lang};
+use sono_app::runtime::{ReaderContent, Runtime, ShellRequest, Update};
+use sono_app::ViewModel;
 use std::collections::BTreeMap;
-use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+/// Bars of the spectrum the core gives (`Runtime::spectrum`).
+const BARS: usize = 32;
 
 pub struct Root {
     pub rt: Runtime,
     pub view: ViewModel,
     labels: BTreeMap<&'static str, &'static str>,
     lang: Option<Lang>,
-    pub layout: Option<Arc<StaticLayout>>,
-    pub frame: Option<Arc<CellFrame>>,
-    frame_rev: u64,
-    frame_gen: u64,
-    playing: bool,
     pub text_area: Entity<TextArea>,
     pub focus: FocusHandle,
-    pub camera: Option<Camera>,
-    pub preview: Option<Arc<RenderImage>>,
-    preview_gen: u64,
-    pub reader: Option<(u64, bool, Arc<ReaderContent>)>,
-    pub image: Option<(u64, Arc<RenderImage>)>,
+    /// The spectrum on screen, smoothed as on the website.
+    pub bars: Vec<f32>,
+    bars_on: bool,
+    bars_gen: u64,
+    speaker: Option<Speaker>,
+    mic: Option<Mic>,
+    mic_gen: u64,
+    /// The received file shown (name, size, time): a new one empties the caches below.
+    done_key: Option<(String, String, String)>,
+    pub done_gen: u64,
+    reader: Option<(u64, bool, Arc<ReaderContent>)>,
+    image: Option<(u64, Option<Arc<RenderImage>>)>,
     awake: platform::KeepAwake,
-    /// The code area last reported to the core (points, points, scale, refresh rate); shared
-    /// with the send screen, which measures the area left above its bar and settings while drawing.
-    pub reported: Rc<Cell<(f32, f32, f32, f32)>>,
-    /// Refreshes per second of the display the window is on, as measured (0: not yet), and
-    /// that display: a window moved to another one is measured again.
-    pub refresh: Rc<Cell<f32>>,
-    measured_on: Option<gpui::DisplayId>,
-    /// The receive panel's Details, folded at first and remembered (`platform::load_recv_details`).
-    pub recv_details: bool,
-    pub fps_slider: crate::theme::SliderState,
-    /// Test runs (LUMEN_SCRIPT): frames shown per second, logged.
-    flips: (Instant, u32),
-    /// Test runs: frames drawn (distinct, never drawn, drawn again) and the last one drawn.
-    drawn: (u32, u32, u32, Option<u32>),
+    pub volume_slider: SliderState,
 }
-
-pub static PAINT_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-pub static PAINTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 impl Root {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -78,7 +65,7 @@ impl Root {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         rt.dispatch(Event::Start { locale: platform::locale(), platform: Platform::Desktop });
-        if let Ok(script) = std::env::var("LUMEN_SCRIPT") {
+        if let Some(script) = options().script.clone() {
             cx.spawn_in(window, async move |this, cx| crate::script::run(this, cx, script).await).detach();
         }
         let view = rt.view();
@@ -87,31 +74,26 @@ impl Root {
             view,
             labels: BTreeMap::new(),
             lang: None,
-            layout: None,
-            frame: None,
-            frame_rev: 0,
-            frame_gen: 0,
-            playing: false,
             text_area,
             focus,
-            camera: None,
-            preview: None,
-            preview_gen: 0,
+            bars: vec![0.0; BARS],
+            bars_on: false,
+            bars_gen: 0,
+            speaker: None,
+            mic: None,
+            mic_gen: 0,
+            done_key: None,
+            done_gen: 0,
             reader: None,
             image: None,
             awake: platform::KeepAwake::default(),
-            reported: Rc::new(Cell::new((0., 0., 0., 0.))),
-            refresh: Rc::new(Cell::new(0.)),
-            measured_on: None,
-            recv_details: platform::load_recv_details(),
-            fps_slider: Default::default(),
-            flips: (Instant::now(), 0),
-            drawn: (0, 0, 0, None),
+            volume_slider: Default::default(),
         }
     }
 
+    /// A static label in the language shown.
     pub fn t(&self, key: &str) -> &'static str {
-        self.labels.get(key).copied().unwrap_or_else(|| lumen_app::i18n::t(self.view.lang, key))
+        self.labels.get(key).copied().unwrap_or_else(|| sono_app::i18n::t(self.view.lang, key))
     }
 
     pub fn dispatch(&self, ev: Event) {
@@ -124,38 +106,26 @@ impl Root {
                 self.lang = Some(u.view.lang);
                 self.labels = labels(u.view.lang);
             }
-            let s = &u.view.send;
-            if s.frame_rev != self.frame_rev {
-                self.frame_rev = s.frame_rev;
-                self.layout = self.rt.send_layout().map(Arc::new);
-                self.frame = self.rt.send_frame().map(Arc::new);
-                if std::env::var_os("LUMEN_SCRIPT").is_some() {
-                    if let Some(l) = &self.layout {
-                        eprintln!("[lumen] layout {}x{} cell {} px · geometry {:?}", l.x, l.y, l.s, s.geometry);
-                    }
-                }
-            }
-            if s.geometry.is_none() {
-                self.layout = None;
-                self.frame = None;
-            }
-            // The text box shows the core's text. Its own edits reach the core at once, so the
-            // core differs from the box only after a change made elsewhere (a script); updates
-            // still queued from earlier keystrokes are stale, hence the core's current text.
-            if s.text != self.view.send.text && s.text != self.text_area.read(cx).content {
-                let text = self.rt.view().send.text;
-                self.text_area.update(cx, |t, cx| t.set_text(text, cx));
-            }
-            let playing = s.playing && s.geometry.is_some();
-            if playing != self.playing {
-                self.playing = playing;
-                if playing {
-                    self.start_frames(window, cx);
-                } else {
-                    self.frame_gen += 1;
+            let key = u.view.done.as_ref().map(|d| (d.name.clone(), d.size_text.clone(), d.time_text.clone()));
+            if key != self.done_key {
+                self.done_key = key;
+                self.done_gen += 1;
+                self.reader = None;
+                if let Some((_, Some(old))) = self.image.take() {
+                    let _ = window.drop_image(old);
                 }
             }
             self.view = u.view;
+            let want = wants_bars(&self.view);
+            if want != self.bars_on {
+                self.bars_on = want;
+                self.bars_gen += 1;
+                if want {
+                    self.start_bars(window, cx);
+                } else {
+                    self.bars.iter_mut().for_each(|b| *b = 0.0);
+                }
+            }
         }
         for r in u.requests {
             self.perform(r, window, cx);
@@ -163,56 +133,35 @@ impl Root {
         cx.notify();
     }
 
-    /// Flips frames at the sender rate (the core's `send.fps`), keeping the cadence.
-    fn start_frames(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.frame_gen += 1;
-        let generation = self.frame_gen;
-        cx.spawn_in(window, async move |this, cx| {
-            let mut next = Instant::now();
-            loop {
-                let wait = next.saturating_duration_since(Instant::now());
-                cx.background_executor().timer(wait).await;
-                let fps = this
-                    .update(cx, |root, cx| {
-                        if root.frame_gen != generation {
-                            return None;
+    /// Polls the core's spectrum about 30 times a second while a stage is on screen.
+    fn start_bars(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let generation = self.bars_gen;
+        cx.spawn_in(window, async move |this, cx| loop {
+            cx.background_executor().timer(Duration::from_millis(33)).await;
+            let alive = this
+                .update(cx, |root, cx| {
+                    if root.bars_gen != generation {
+                        return false;
+                    }
+                    if root.view.screen == Screen::Send && !root.view.send.playing {
+                        // paused: the bars settle, as on the website
+                        root.bars.iter_mut().for_each(|b| *b *= 0.92);
+                    } else {
+                        let fresh = root.rt.spectrum();
+                        root.bars.resize(fresh.len().max(1), 0.0);
+                        for (b, v) in root.bars.iter_mut().zip(fresh) {
+                            *b = 0.6 * *b + 0.4 * v.clamp(0.0, 1.0);
                         }
-                        // A timer and a plain redraw request, at every rate: GPUI throttles
-                        // animation-frame callbacks to 30 fps whenever the window is not
-                        // focused (the usual case while a phone is held up to it), plain
-                        // redraws it does not; and nothing is redrawn between frames.
-                        root.frame = root.rt.send_frame().map(Arc::new);
-                        root.count_flip();
-                        cx.notify();
-                        Some(root.view.send.fps.max(1))
-                    })
-                    .ok()
-                    .flatten();
-                let Some(fps) = fps else { break };
-                next += Duration::from_secs_f64(1.0 / fps as f64);
-                let now = Instant::now();
-                if next < now {
-                    next = now;
-                }
+                    }
+                    cx.notify();
+                    true
+                })
+                .unwrap_or(false);
+            if !alive {
+                break;
             }
         })
         .detach();
-    }
-
-    fn count_flip(&mut self) {
-        if std::env::var_os("LUMEN_SCRIPT").is_none() {
-            return;
-        }
-        self.flips.1 += 1;
-        if self.flips.0.elapsed() >= Duration::from_secs(1) {
-            let (us, n) = (PAINT_US.swap(0, std::sync::atomic::Ordering::Relaxed), PAINTS.swap(0, std::sync::atomic::Ordering::Relaxed));
-            eprintln!(
-                "[lumen] {} frames/s (fps setting {}) · drawn {} · never drawn {} · drawn again {} · {} paints of {:.1} ms",
-                self.flips.1, self.view.send.fps, self.drawn.0, self.drawn.1, self.drawn.2, n, us as f64 / 1000.0 / n.max(1) as f64
-            );
-            self.flips = (Instant::now(), 0);
-            self.drawn = (0, 0, 0, self.drawn.3);
-        }
     }
 
     fn answer(&self, id: u64, out: ShellOutput) {
@@ -228,97 +177,74 @@ impl Root {
             ShellOp::LoadPrefs => self.answer(id, ShellOutput::Prefs { json: platform::load_prefs() }),
             ShellOp::SavePrefs { json } => platform::save_prefs(&json),
             ShellOp::KeepAwake { on } => self.awake.set(on),
-            ShellOp::Brightness { .. } | ShellOp::Haptic { .. } => {}
-            ShellOp::Immersive { .. } => {}
-            ShellOp::CameraStart { device } => {
-                self.camera = None;
-                let (camera, ready) = Camera::start(device as usize, self.rt.clone());
-                self.camera = Some(camera);
-                self.preview_gen += 1;
-                let generation = self.preview_gen;
-                cx.spawn_in(window, async move |this, cx| {
-                    let answer = ready.await.unwrap_or(Err((CameraError::Failed, "camera thread ended".into())));
-                    let ok = answer.is_ok();
-                    let out = match answer {
-                        // the webcam already runs at its fastest mode: report it as the most it offers
-                        Ok((devices, fps)) => ShellOutput::Camera { ok: true, error: None, message: None, zoom_min: 1.0, zoom_max: 1.0, zoom: 1.0, devices, max_fps: fps.max(1), uhd: false },
-                        Err((error, message)) => ShellOutput::Camera { ok: false, error: Some(error), message: Some(message), zoom_min: 1.0, zoom_max: 1.0, zoom: 1.0, devices: 0, max_fps: 30, uhd: false },
-                    };
-                    let _ = this.update(cx, |root, _| root.answer(id, out));
-                    if !ok {
-                        return;
-                    }
-                    // the preview: the newest frame, ~30 times a second
-                    loop {
-                        cx.background_executor().timer(Duration::from_millis(33)).await;
-                        let alive = this
-                            .update_in(cx, |root, window, cx| {
-                                if root.preview_gen != generation {
-                                    return false;
-                                }
-                                let Some(frame) = root.camera.as_ref().and_then(|c| c.take_preview()) else { return root.camera.is_some() };
-                                let image = Arc::new(frame);
-                                if let Some(old) = root.preview.replace(image) {
-                                    let _ = window.drop_image(old);
-                                }
-                                cx.notify();
-                                true
-                            })
-                            .unwrap_or(false);
-                        if !alive {
-                            break;
-                        }
-                    }
-                })
-                .detach();
-            }
-            ShellOp::CameraStop => {
-                self.camera = None;
-                self.preview_gen += 1;
-                if let Some(old) = self.preview.take() {
-                    let _ = window.drop_image(old);
+            ShellOp::Haptic { .. } => {}
+            ShellOp::SpeakerStart => {
+                self.speaker = None;
+                match Speaker::start(rt, options().mute) {
+                    Ok(s) => self.speaker = Some(s),
+                    Err(e) => eprintln!("[sonocode] could not start the speaker: {e}"),
                 }
             }
-            ShellOp::CameraZoom { .. } | ShellOp::CameraMode { .. } | ShellOp::CameraExposure { .. } => {}
+            ShellOp::SpeakerStop => self.speaker = None,
+            ShellOp::MicStart => {
+                self.mic = None;
+                self.mic_gen += 1;
+                match Mic::start(rt, options().no_mic) {
+                    MicOpen::Ready(m) => {
+                        self.mic = Some(m);
+                        self.answer(id, ShellOutput::Mic { ok: true, error: None, message: None });
+                    }
+                    MicOpen::Failed(error, message) => {
+                        self.answer(id, ShellOutput::Mic { ok: false, error: Some(error), message: (!message.is_empty()).then_some(message) });
+                    }
+                    MicOpen::Asking(m) => {
+                        // macOS shows its question now; the answer waits for the person's choice
+                        self.mic = Some(m);
+                        let generation = self.mic_gen;
+                        cx.spawn_in(window, async move |this, cx| loop {
+                            cx.background_executor().timer(Duration::from_millis(250)).await;
+                            let done = this
+                                .update(cx, |root, _| {
+                                    if root.mic_gen != generation {
+                                        return true;
+                                    }
+                                    match audio::permission() {
+                                        audio::Permission::Undetermined => false,
+                                        audio::Permission::Granted => {
+                                            root.answer(id, ShellOutput::Mic { ok: true, error: None, message: None });
+                                            true
+                                        }
+                                        audio::Permission::Denied => {
+                                            root.mic = None;
+                                            root.answer(id, ShellOutput::Mic { ok: false, error: Some(MicError::Denied), message: None });
+                                            true
+                                        }
+                                    }
+                                })
+                                .unwrap_or(true);
+                            if done {
+                                break;
+                            }
+                        })
+                        .detach();
+                    }
+                }
+            }
+            ShellOp::MicStop => {
+                self.mic = None;
+                self.mic_gen += 1;
+            }
             ShellOp::PickFile | ShellOp::PickMedia => {
                 let paths = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: None });
                 cx.spawn(async move |_, _| {
                     let picked = paths.await.ok().and_then(|r| r.ok()).flatten().and_then(|p| p.into_iter().next());
                     let out = match picked {
-                        Some(path) => {
-                            let ok = load_path(&rt, &path);
-                            ShellOutput::Finished { ok, cancelled: false }
-                        }
+                        Some(path) => ShellOutput::Finished { ok: load_path(&rt, &path), cancelled: false },
                         None => ShellOutput::Finished { ok: false, cancelled: true },
                     };
                     if id != 0 {
                         rt.resolve(id, out);
                     }
-                })
-                .detach();
-            }
-            ShellOp::PickImage => {
-                let paths = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: None });
-                cx.spawn(async move |_, cx| {
-                    let picked = paths.await.ok().and_then(|r| r.ok()).flatten().and_then(|p| p.into_iter().next());
-                    let out = match picked {
-                        Some(path) => {
-                            let rt2 = rt.clone();
-                            let ok = cx
-                                .background_executor()
-                                .spawn(async move {
-                                    let Ok(img) = image::open(&path) else { return false };
-                                    let img = if img.width().max(img.height()) > 2400 { img.resize(2400, 2400, image::imageops::FilterType::Triangle) } else { img };
-                                    let rgba = img.to_rgba8();
-                                    rt2.scan_image(&FrameRef::rgba(rgba.width() as usize, rgba.height() as usize, rgba.as_raw()));
-                                    true
-                                })
-                                .await;
-                            ShellOutput::Finished { ok, cancelled: false }
-                        }
-                        None => ShellOutput::Finished { ok: false, cancelled: true },
-                    };
-                    rt.resolve(id, out);
                 })
                 .detach();
             }
@@ -346,204 +272,221 @@ impl Root {
                 self.answer(id, ShellOutput::Finished { ok, cancelled: false });
             }
             ShellOp::CopyText { pretty } => {
-                let text = self.rt.copy_text(pretty);
-                if let Some(t) = &text {
-                    cx.write_to_clipboard(ClipboardItem::new_string(t.clone()));
+                if let Some(t) = self.rt.copy_text(pretty) {
+                    cx.write_to_clipboard(ClipboardItem::new_string(t));
                 }
-                self.answer(id, ShellOutput::Finished { ok: text.is_some(), cancelled: false });
             }
             ShellOp::OpenUrl { url } => cx.open_url(&url),
             ShellOp::OpenSettings => {
-                // the system's camera privacy page (Linux desktops have no common one)
-                #[cfg(target_os = "macos")]
-                cx.open_url("x-apple.systempreferences:com.apple.preference.security?Privacy_Camera");
-                #[cfg(target_os = "windows")]
-                cx.open_url("ms-settings:privacy-webcam");
+                if let Some(url) = platform::microphone_settings_url() {
+                    cx.open_url(url);
+                }
             }
         }
-        let _ = HapticKind::Light;
     }
 
-    /// Reader content for the current JSON mode, cached per content revision.
-    pub fn reader_content(&mut self, rev: u64, pretty: bool) -> Option<Arc<ReaderContent>> {
-        if let Some((r, p, c)) = &self.reader {
-            if *r == rev && *p == pretty {
+    /// Reader content for the received file in the current JSON mode, made once.
+    pub fn reader_content(&mut self, pretty: bool) -> Option<Arc<ReaderContent>> {
+        if let Some((g, p, c)) = &self.reader {
+            if *g == self.done_gen && *p == pretty {
                 return Some(c.clone());
             }
         }
         let c = Arc::new(self.rt.reader(pretty)?);
-        self.reader = Some((rev, pretty, c.clone()));
+        self.reader = Some((self.done_gen, pretty, c.clone()));
         Some(c)
     }
 
-    /// The received image as a GPU image, decoded once.
-    pub fn received_image(&mut self, rev: u64, window: &mut Window) -> Option<Arc<RenderImage>> {
-        if let Some((r, img)) = &self.image {
-            if *r == rev {
-                return Some(img.clone());
+    /// The received image as a GPU image, decoded once (None: not an image this build reads).
+    pub fn received_image(&mut self) -> Option<Arc<RenderImage>> {
+        if let Some((g, img)) = &self.image {
+            if *g == self.done_gen {
+                return img.clone();
             }
         }
-        let bytes = self.rt.received_bytes()?;
-        let img = image::load_from_memory(&bytes).ok()?;
-        let img = if img.width().max(img.height()) > 4096 { img.resize(4096, 4096, image::imageops::FilterType::Triangle) } else { img };
-        let image = Arc::new(platform::render_image(img.to_rgba8()));
-        if let Some((_, old)) = self.image.replace((rev, image.clone())) {
-            let _ = window.drop_image(old);
-        }
-        Some(image)
-    }
-
-    /// Before the send screen shows its code area (which measures itself, `send::render`): the
-    /// space the code will get with the settings closed, so the first grid usually fits it: the
-    /// window less the titlebar strip and the control bar.
-    fn report_viewport(&mut self, window: &mut Window) {
-        let s = &self.view.send;
-        if self.view.screen == Screen::Send && s.phase != lumen_app::app::SendPhase::Pick {
-            return;
-        }
-        let size = window.viewport_size();
-        let top = crate::theme::title_inset(window);
-        let h = f32::from(size.height) - top - send::BAR_H;
-        report_area(&self.rt, &self.reported, f32::from(size.width), h, window.scale_factor(), self.refresh.get());
-    }
-
-    /// How fast the window's display refreshes, by counting its frames for half a second:
-    /// the one figure every platform gives the same way. The count is taken while the window
-    /// is the active one (an inactive window is drawn 30 times a second at most), and a
-    /// figure below 40 is taken for that and left out.
-    fn measure_refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let display = window.display(cx).map(|d| d.id());
-        if display == self.measured_on || !window.is_window_active() {
-            return;
-        }
-        self.measured_on = display;
-        const FRAMES: usize = 48;
-        fn count(window: &Window, last: Option<Instant>, mut gaps: Vec<f32>, refresh: Rc<Cell<f32>>, view: gpui::EntityId) {
-            window.on_next_frame(move |window, cx| {
-                cx.notify(view); // keeps the frames coming
-                let now = Instant::now();
-                if let Some(t) = last {
-                    gaps.push((now - t).as_secs_f32());
-                }
-                if gaps.len() < FRAMES {
-                    return count(window, Some(now), gaps, refresh, view);
-                }
-                // the median gap: a frame that came late (the window was busy) does not count
-                gaps.sort_by(f32::total_cmp);
-                let hz = 1.0 / gaps[FRAMES / 2].max(1e-4);
-                if hz >= 40.0 {
-                    // displays refresh at one of a few rates; within 3 % of one, it is that one
-                    const RATES: [f32; 16] = [48., 50., 60., 72., 75., 90., 100., 120., 144., 165., 180., 200., 240., 300., 360., 480.];
-                    let known = RATES.iter().copied().find(|r| (hz - r).abs() <= 0.03 * r);
-                    refresh.set(known.unwrap_or(hz.round()));
-                }
-            });
-        }
-        count(window, None, Vec::with_capacity(FRAMES), self.refresh.clone(), cx.entity_id());
-        cx.notify();
-    }
-
-    pub fn toggle_recv_details(&mut self) {
-        self.recv_details = !self.recv_details;
-        platform::save_recv_details(self.recv_details);
+        let decoded = self.rt.received_bytes().and_then(|bytes| image::load_from_memory(&bytes).ok()).map(|img| {
+            let img = if img.width().max(img.height()) > 4096 { img.resize(4096, 4096, image::imageops::FilterType::Triangle) } else { img };
+            Arc::new(platform::render_image(img.to_rgba8()))
+        });
+        self.image = Some((self.done_gen, decoded.clone()));
+        decoded
     }
 
     fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.text_area.read(cx).focus_handle.is_focused(window) {
+            if ev.keystroke.key == "escape" {
+                self.focus.focus(window, cx);
+            }
             return;
         }
-        let key = ev.keystroke.key.as_str();
         let m = &ev.keystroke.modifiers;
         if m.control || m.platform || m.alt {
             return;
         }
-        let send = &self.view.send;
-        if self.view.screen == Screen::Send && send.flash_ask {
-            // the warning card: Enter or Space plays, Esc closes; nothing else
-            match key {
-                "enter" | "space" => self.dispatch(Event::AcceptFlash),
-                "escape" => self.dispatch(Event::CloseSend),
-                _ => {}
-            }
-        } else if self.view.screen == Screen::Send && send.geometry.is_some() {
-            // Esc closes the settings and nothing else: closing the code would end the transfer
-            // and cost a receiver part way through its progress
-            match key {
-                "space" => self.dispatch(Event::TogglePlay),
-                "f" => window.toggle_fullscreen(),
-                "escape" if send.settings_open => self.dispatch(Event::ToggleSettings),
-                "right" | "up" | "left" | "down" => {
-                    let step = if m.shift { 5 } else { 1 };
-                    let fps = send.fps as i32 + if matches!(key, "right" | "up") { step } else { -step };
-                    // (the core holds it to what this screen can play)
-                    self.dispatch(Event::SetFps { value: fps.max(1) as u32 });
-                }
-                _ => {}
-            }
-        } else if key == "escape" && self.view.screen != Screen::Home {
-            self.dispatch(Event::Navigate { screen: Screen::Home });
+        match ev.keystroke.key.as_str() {
+            "space" if self.view.screen == Screen::Send && self.view.send.phase == SendPhase::Ready => self.dispatch(Event::TogglePlay),
+            "escape" if self.view.screen != Screen::Home => self.dispatch(Event::Navigate { screen: Screen::Home }),
+            _ => {}
         }
     }
+
+    /// The bar at the top of every screen (the website's): the brand, Send and Receive, the
+    /// language. On macOS the traffic lights sit at its left and it moves the window.
+    fn top_bar(&self, window: &Window) -> AnyElement {
+        let screen = self.view.screen;
+        let nav = |id: &'static str, label: &str, target: Screen, rt: Runtime| {
+            let on = screen == target;
+            div()
+                .id(id)
+                .px(px(12.))
+                .py(px(7.))
+                .rounded_full()
+                .text_size(px(14.))
+                .whitespace_nowrap()
+                .text_color(c(if on { TEXT } else { MUTED }))
+                .when(on, |d| d.bg(c(PANEL2)))
+                .when(!on, |d| d.hover(|s| s.bg(c(PANEL)).text_color(c(TEXT))))
+                .cursor_pointer()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(move |_, _, _| rt.dispatch(Event::Navigate { screen: target }))
+                .child(label.to_string())
+        };
+        let rt = self.rt.clone();
+        let lang_rt = self.rt.clone();
+        div()
+            .id("top")
+            .flex_none()
+            .h(px(58.))
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(px(14.))
+            .pl(px(20. + traffic_inset(window)))
+            .pr(px(20.))
+            .bg(tint(BG, 0.82))
+            .border_b_1()
+            .border_color(line())
+            .when(cfg!(target_os = "macos"), |d| {
+                d.on_mouse_down(MouseButton::Left, |ev, window, _| {
+                    if ev.click_count == 2 {
+                        window.titlebar_double_click();
+                    } else {
+                        window.start_window_move();
+                    }
+                })
+            })
+            .child(
+                div()
+                    .id("brand")
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .cursor_pointer()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(move |_, _, _| rt.dispatch(Event::Navigate { screen: Screen::Home }))
+                    .child(mark(30.))
+                    .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child(self.t("brand"))),
+            )
+            .child(div().flex_1())
+            .child(nav("nav-send", self.t("send"), Screen::Send, self.rt.clone()))
+            .child(nav("nav-recv", self.t("receive"), Screen::Receive, self.rt.clone()))
+            .child(
+                div()
+                    .id("lang")
+                    .px(px(12.))
+                    .py(px(7.))
+                    .rounded_full()
+                    .text_size(px(14.))
+                    .text_color(c(MUTED))
+                    .hover(|s| s.bg(c(PANEL)).text_color(c(TEXT)))
+                    .cursor_pointer()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(move |_, _, _| lang_rt.dispatch(Event::ToggleLang))
+                    .child(self.t("language")),
+            )
+            .into_any_element()
+    }
 }
 
-/// Tells the core the space the code may use (in points; sent in device pixels), once per change.
-pub fn report_area(rt: &Runtime, reported: &Cell<(f32, f32, f32, f32)>, w: f32, h: f32, scale: f32, refresh: f32) {
-    if (w, h, scale, refresh) == reported.get() {
-        return;
+fn wants_bars(v: &ViewModel) -> bool {
+    match v.screen {
+        Screen::Send => v.send.phase == SendPhase::Ready,
+        Screen::Receive => v.done.is_none() && v.recv.phase == RecvPhase::Listening && v.recv.mic_error.is_none(),
+        Screen::Home => false,
     }
-    reported.set((w, h, scale, refresh));
-    if std::env::var("LUMEN_SCRIPT").is_ok() {
-        eprintln!("[lumen] viewport {w}x{h} pt @{scale} · {refresh} Hz");
-    }
-    // ~0.25 mm per point: a typical laptop or desktop monitor
-    rt.dispatch(Event::Viewport { width_px: (w * scale) as f64, height_px: (h * scale) as f64, scale: scale as f64, mm_per_px: 0.25 / scale as f64, refresh_hz: refresh as f64 });
 }
 
+/// Reads a file the person chose (picker or drop) and gives it to the core; a file too large
+/// to send is refused before it is read.
 pub fn load_path(rt: &Runtime, path: &std::path::Path) -> bool {
+    if std::fs::metadata(path).is_ok_and(|m| m.len() > MAX_FILE) {
+        let lang = rt.view().lang;
+        rt.load_failed(&sono_app::i18n::t(lang, "tooLarge").replace("{n}", &sono_app::format::bytes(MAX_FILE as f64)));
+        return false;
+    }
     match std::fs::read(path) {
         Ok(bytes) => {
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "file".into());
             rt.load_file(&name, bytes);
             true
         }
-        Err(_) => false,
+        Err(_) => {
+            rt.load_failed("");
+            false
+        }
     }
+}
+
+/// A send or receive page: one scrolling column, 640 wide at most (the website's `main`).
+pub fn page(id: &'static str, children: Vec<AnyElement>) -> AnyElement {
+    div()
+        .id(SharedString::from(id))
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .overflow_y_scroll()
+        .child(div().w_full().max_w(px(672.)).mx_auto().px(px(16.)).pt(px(22.)).pb(px(40.)).flex().flex_col().gap(px(16.)).children(children))
+        .into_any_element()
+}
+
+/// A page title (`.app h1`).
+pub fn h1(text: &str) -> AnyElement {
+    div().text_size(px(24.)).font_weight(FontWeight::BOLD).mt(px(4.)).child(text.to_string()).into_any_element()
 }
 
 impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.measure_refresh(window, cx);
-        self.report_viewport(window);
-        if let (true, Some(f)) = (self.playing && std::env::var_os("LUMEN_SCRIPT").is_some(), &self.frame) {
-            match self.drawn.3 {
-                Some(last) if last == f.seq => self.drawn.2 += 1,
-                Some(last) => {
-                    self.drawn.0 += 1;
-                    self.drawn.1 += (f.seq + 256 - last - 1) & 255;
-                }
-                None => self.drawn.0 += 1,
-            }
-            self.drawn.3 = Some(f.seq);
-        }
+        let top = self.top_bar(window);
         let screen = match self.view.screen {
-            Screen::Home => home::render(self, window, cx).into_any_element(),
-            Screen::Send => send::render(self, window, cx).into_any_element(),
-            Screen::Receive => recv::render(self, window, cx).into_any_element(),
+            Screen::Home => home::render(self, window, cx),
+            Screen::Send => send::render(self, window, cx),
+            Screen::Receive => recv::render(self, window, cx),
         };
         div()
             .id("root")
             .size_full()
+            .flex()
+            .flex_col()
             .bg(c(BG))
-            .text_color(c(crate::theme::TEXT))
+            .text_color(c(TEXT))
+            .text_size(px(15.))
             .font_family(".SystemUIFont")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| this.on_key(ev, window, cx)))
             .on_action(cx.listener(|_, _: &ToggleFullScreen, window, _| window.toggle_fullscreen()))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, _| {
+                // a file dropped anywhere but on the receiver is a file to send
+                if this.view.screen == Screen::Receive {
+                    return;
+                }
                 if let Some(p) = paths.paths().first() {
+                    if this.view.screen != Screen::Send {
+                        this.rt.dispatch(Event::Navigate { screen: Screen::Send });
+                    }
                     load_path(&this.rt, p);
                 }
             }))
+            .child(top)
             .child(screen)
     }
 }
