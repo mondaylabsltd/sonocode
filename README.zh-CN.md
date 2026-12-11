@@ -40,6 +40,16 @@ bun run dev:https      # https://<局域网 IP>:5173，供手机访问（自签�
 bun run build          # 预渲染页面和 Cloudflare Worker
 ```
 
+## 原生 App
+
+iPhone、Android 和桌面端（macOS、Windows、Linux）共用一个 Rust 核心（[`src/app`](src/app)，基于协议的 [Rust 实现](src/rust)）；各平台外壳只负责绘制界面、驱动扬声器和麦克风（[接口约定](src/app/SHELLS.md)）。
+
+| App | 外壳 | 构建与运行 | 说明 |
+|---|---|---|---|
+| iOS 17+ | SwiftUI，AVAudioEngine | `src/ios/scripts/run.sh`（真机），`src/ios/scripts/sim.sh`（模拟器） | [src/ios](src/ios/README.md) |
+| Android 10+ | Jetpack Compose，AudioTrack / AudioRecord | `cd src/android && ./gradlew :app:installDebug` | [src/android](src/android/README.md) |
+| macOS、Windows、Linux | GPUI，cpal | `cd src/desktop && cargo run --release` | [src/desktop](src/desktop/README.md) |
+
 ## 在你的项目中使用
 
 协议库是 [`src/core`](src/core)：纯 ES 模块，无依赖，无需构建，可在浏览器、Node、Deno、Bun 中运行。

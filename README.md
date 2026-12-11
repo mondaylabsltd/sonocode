@@ -40,6 +40,16 @@ bun run dev:https      # https://<lan-ip>:5173 for phones (self-signed certifica
 bun run build          # prerendered pages and a Cloudflare Worker
 ```
 
+## Native apps
+
+The iPhone, Android and desktop (macOS, Windows, Linux) apps share one Rust core ([`src/app`](src/app), on the [Rust implementation](src/rust) of the protocol); each platform shell only draws the screens and runs the speaker and the microphone ([contract](src/app/SHELLS.md)).
+
+| App | Shell | Build and run | Guide |
+|---|---|---|---|
+| iOS 17+ | SwiftUI, AVAudioEngine | `src/ios/scripts/run.sh` (device), `src/ios/scripts/sim.sh` (simulator) | [src/ios](src/ios/README.md) |
+| Android 10+ | Jetpack Compose, AudioTrack / AudioRecord | `cd src/android && ./gradlew :app:installDebug` | [src/android](src/android/README.md) |
+| macOS, Windows, Linux | GPUI, cpal | `cd src/desktop && cargo run --release` | [src/desktop](src/desktop/README.md) |
+
 ## Use it in your own project
 
 The protocol library is [`src/core`](src/core): plain ES modules, no dependencies, no build step. It runs in browsers, Node, Deno and Bun.
@@ -69,6 +79,9 @@ src/core/                        JavaScript reference implementation
   codec.js, conv.js, rs.js         frame layout, convolutional code + Viterbi, Reed–Solomon
   music.js                         the musical themes of the carriers (genie, chimes)
   packet.js, fountain.js, transfer.js   packets, descriptor, fountain code, sender and receiver
+src/rust/                        Rust implementation (zero dependencies), bit-exact with src/core
+src/app/                         the native apps' shared core (state machine, audio runtime, uniffi)
+src/ios/ src/android/ src/desktop/   the native shells (SwiftUI, Jetpack Compose, GPUI)
 src/website/                     the web app (SvelteKit, Cloudflare): home, send, receive, en + zh
 test/                            vectors, transfer and PHY tests, acoustic channel simulator,
                                  over-the-air tests (macOS), impulse-response measurement
@@ -77,7 +90,7 @@ test/                            vectors, transfer and PHY tests, acoustic chann
 ## Tests
 
 ```sh
-npm test                 # vectors, Reed–Solomon and fountain code, transfers, PHY through the channel simulator
+npm test                 # vectors, Reed–Solomon and fountain code, transfers, PHY, JS <-> Rust through the channel simulator
 node test/phy-sim.js     # every modulation through every simulated channel (rooms, noise, clock offset, bursts)
 node test/thresholds.js  # the SNR each speed needs
 node test/air.js 8       # over the air on a Mac: its speaker to its microphone (builds test/tools/record.swift)
