@@ -1,11 +1,6 @@
-// Codewords <-> cells, packet and metadata formats.
+// Packet and file descriptor formats (the same as Lumen Code's).
 
-import { MODES, cellsPerCodeword, packHeader, K_FIXED, K_MARKER } from './layout.js';
-import { rsEncode, rsDecode } from './rs.js';
-import { mix32, crc16 } from './util.js';
-
-export const IDX_INK = 8;
-export const IDX_PAPER = 9;
+import { crc16 } from './util.js';
 
 // Packet = one RS message of k bytes:
 //   [0..1]  transfer id (big-endian)
@@ -18,9 +13,7 @@ export const PKT_OVERHEAD = PKT_HDR + 2;
 export const MAX_SBN = 127;
 export const MAX_ESI = 0xffff;
 
-export function packetDataSize(n, nsym) {
-  return n - nsym - PKT_OVERHEAD;
-}
+export const MIN_T = 16; // smallest packet payload a receiver accepts
 
 export function sealPacket(msg) {
   const c = crc16(msg, msg.length - 2);
@@ -123,110 +116,4 @@ export function parseDescriptor(data) {
 
 export function decodeMeta(data) {
   return parseDescriptor(data).descriptor || null;
-}
-
-/**
- * Build the per-cell colour index array for one frame.
- * codewords: array of Uint8Array(k) messages (RS parity is added here).
- */
-export function encodeFrameCells(layout, cfg, seq, messages) {
-  const { X, Y, kind, fixed, headers, dataOrder, whiten } = layout;
-  const { mode, n, nsym } = cfg;
-  const bpc = MODES[mode].bpc;
-  const mask = (1 << bpc) - 1;
-  const cells = new Uint8Array(X * Y);
-  for (let i = 0; i < cells.length; i++) {
-    if (kind[i] === K_FIXED || kind[i] === K_MARKER) cells[i] = fixed[i] ? IDX_PAPER : IDX_INK;
-  }
-  headers.forEach((h, copy) => {
-    const hbits = packHeader({ mode, X, Y, n, nsym, seq }, copy);
-    for (let b = 0; b < h.length; b++) cells[h[b]] = hbits[b] ? IDX_PAPER : IDX_INK;
-  });
-
-  const cpc = cellsPerCodeword(n, bpc);
-  const cw = new Uint8Array(n);
-  let slot = 0;
-  for (const msg of messages) {
-    rsEncode(msg, nsym, cw);
-    let acc = 0;
-    let accBits = 0;
-    let byte = 0;
-    for (let c = 0; c < cpc; c++) {
-      while (accBits < bpc) {
-        acc = (acc << 8) | (byte < n ? cw[byte] : 0);
-        byte++;
-        accBits += 8;
-      }
-      const sym = (acc >>> (accBits - bpc)) & mask;
-      accBits -= bpc;
-      acc &= (1 << accBits) - 1;
-      cells[dataOrder[slot]] = sym ^ (whiten[slot] & mask);
-      slot++;
-    }
-  }
-  // filler
-  let r = mix32(seq + 0x1234567);
-  for (; slot < dataOrder.length; slot++) {
-    r = mix32(r + slot);
-    cells[dataOrder[slot]] = r & mask;
-  }
-  return cells;
-}
-
-/**
- * symbols: Uint8Array(dataCells) raw symbol per data slot (before un-whitening)
- * conf: Float32Array(dataCells) confidence per slot (higher = better)
- * Returns array of { index, ok, bytes(k), corrected }
- */
-export function decodeCodewords(layout, cfg, symbols, conf, count, skip) {
-  const { whiten } = layout;
-  const { mode, n, nsym } = cfg;
-  const bpc = MODES[mode].bpc;
-  const mask = (1 << bpc) - 1;
-  const cpc = cellsPerCodeword(n, bpc);
-  const out = [];
-  const cw = new Uint8Array(n);
-  const byteConf = new Float32Array(n);
-  for (let j = 0; j < count; j++) {
-    if (skip && skip.has(j)) {
-      out.push({ index: j, ok: false, skipped: true, corrected: 0, bytes: null });
-      continue;
-    }
-    cw.fill(0);
-    byteConf.fill(1e9);
-    let bitPos = 0;
-    for (let c = 0; c < cpc; c++) {
-      const slot = j * cpc + c;
-      const sym = (symbols[slot] ^ whiten[slot]) & mask;
-      const cf = conf[slot];
-      for (let b = bpc - 1; b >= 0; b--) {
-        const byte = bitPos >>> 3;
-        if (byte < n) {
-          if ((sym >>> b) & 1) cw[byte] |= 0x80 >>> (bitPos & 7);
-          if (cf < byteConf[byte]) byteConf[byte] = cf;
-        }
-        bitPos++;
-      }
-    }
-    const work = cw.slice();
-    let res = rsDecode(work, nsym, null);
-    if (res < 0) {
-      // retry treating least-confident bytes as erasures
-      const idx = Array.from({ length: n }, (_, i) => i).sort((a, b) => byteConf[a] - byteConf[b]);
-      // keep >= nsym/2 redundancy so the decoder cannot be talked into a miscorrection
-      for (const f of [nsym >> 2, nsym >> 1]) {
-        if (f <= 0) continue;
-        const w2 = cw.slice();
-        const r2 = rsDecode(w2, nsym, idx.slice(0, f));
-        if (r2 >= 0) {
-          res = r2;
-          work.set(w2);
-          break;
-        }
-      }
-    }
-    const ok = res >= 0 && packetIntact(work.subarray(0, n - nsym));
-    out.push({ index: j, ok, corrected: res, bytes: ok ? work.slice(0, n - nsym) : null });
-  }
-  return out;
 }
